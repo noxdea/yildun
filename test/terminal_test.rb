@@ -45,4 +45,19 @@ class TerminalTest < Minitest::Test
     assert_includes terminal.command_output(command), "output"
     assert_equal [command], terminal.search_commands("ECHO")
   end
+
+  def test_command_output_follows_rows_after_older_ones_are_evicted
+    grid = Tarazed::Grid.new(columns: 20, rows: 3, scrollback: 1)
+    vt = Tarazed::VT.new(grid)
+    %w[one two three].each do |word|
+      vt.feed("\e]133;A\a$ \e]133;B\aecho #{word}\e]133;C\a\r\n#{word}\r\n\e]133;D;0\a")
+    end
+    session = FakeSession.new(grid, vt)
+    session.define_singleton_method(:commands) { vt.commands }
+    terminal = Yildun::Terminal.new(command: ["sh"], session: session)
+
+    outputs = terminal.commands.map { |command| terminal.command_output(command).strip }
+    assert_equal ["", "$ echo three\nthree"], outputs.values_at(0, 2)
+    assert_operator outputs[1], :start_with?, "two\n"
+  end
 end

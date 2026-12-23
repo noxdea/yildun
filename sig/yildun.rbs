@@ -76,6 +76,8 @@ module Yildun
     attr_reader settings: Settings
     attr_reader tabs: Array[Tab]
     attr_reader active_index: Integer
+    def next_tab: () -> Integer?
+    def previous_tab: () -> Integer?
     def initialize: (?settings: Settings, ?profile: untyped, ?columns: Integer, ?rows: Integer) -> void
     def active_tab: () -> Tab
     def active_terminal: () -> Terminal

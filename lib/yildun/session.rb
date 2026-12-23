@@ -12,7 +12,9 @@ module Yildun
 
     def self.load(path)
       return [] unless File.file?(path)
-      JSON.parse(File.read(path)).fetch("tabs", [])
+      state = JSON.parse(File.read(path))
+      tabs = state["tabs"] if state.is_a?(Hash)
+      tabs.is_a?(Array) ? tabs : []
     rescue JSON::ParserError
       []
     end

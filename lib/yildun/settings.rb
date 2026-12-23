@@ -29,7 +29,10 @@ module Yildun
 
     def self.load(path = default_path)
       return new unless File.file?(path)
-      new(parse_jsonc(File.read(path, encoding: "UTF-8")))
+      values = parse_jsonc(File.read(path, encoding: "BOM|UTF-8"))
+      raise ArgumentError, "invalid settings: expected a JSON object" unless values.is_a?(Hash)
+
+      new(values)
     rescue JSON::ParserError, EncodingError => error
       raise ArgumentError, "invalid settings: #{error.message}"
     end
