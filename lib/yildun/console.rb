@@ -73,18 +73,21 @@ module Yildun
 
     def styled_row(cells)
       length = cells.rindex { |cell| !blank?(cell) }.to_i + 1
-      style = link = nil
+      style = link = previous = nil
       row = +"\e[0m"
       cells.first(length).each do |cell|
         next if cell.width.zero?
 
-        if link != (target = safe_link(cell.hyperlink))
-          row << "\e]8;;#{target}\e\\"
-          link = target
-        end
-        if style != (codes = style_codes(cell))
-          row << "\e[#{codes}m"
-          style = codes
+        unless previous && same_style?(cell, previous)
+          previous = cell
+          if link != (target = safe_link(cell.hyperlink))
+            row << "\e]8;;#{target}\e\\"
+            link = target
+          end
+          if style != (codes = style_codes(cell))
+            row << "\e[#{codes}m"
+            style = codes
+          end
         end
         row << cell.text
       end
@@ -95,6 +98,11 @@ module Yildun
 
     def blank?(cell)
       cell.text == " " && cell.background.nil? && cell.attributes.empty? && cell.hyperlink.nil?
+    end
+
+    def same_style?(cell, other)
+      cell.foreground == other.foreground && cell.background == other.background &&
+        cell.attributes == other.attributes && cell.hyperlink == other.hyperlink
     end
 
     def style_codes(cell)
