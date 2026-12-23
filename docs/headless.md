@@ -34,7 +34,7 @@ yildun --headless --command 'printf "hello\n"' \
 
 Yildun reads `expected.txt` and compares it with the final screen after applying Ruby's `strip` to both strings. Leading and trailing whitespace around the whole screen is ignored; interior line breaks, spaces, and text must match. A mismatch exits with an error such as `headless output did not match expected.txt`.
 
-Keep fixture dimensions fixed. Avoid timestamps, prompts that depend on your directory, and output that changes with the environment. A command can exit quickly enough that pending output is not captured; for timing-sensitive fixtures, keep it alive briefly after writing, for example `--command 'printf "hello\n"; sleep 0.1'`.
+Keep fixture dimensions fixed. Avoid timestamps, prompts that depend on your directory, and output that changes with the environment. When the command exits before the time limit, Yildun reads its remaining output before comparing.
 
 ## Send scripted input
 
@@ -58,6 +58,8 @@ The shell receives a command that prints `ready`, followed by `exit`. Because th
 | --- | --- | --- |
 | `--headless` | Off | Print the final screen and close the session. |
 | `--command COMMAND` | Default profile | Launch this command through a temporary profile. |
+| `--profile NAME` | `default_profile` | Start this configured profile. `--command` takes precedence. |
+| `--exit-status` | Off | Exit with the command's status, or `124` if it is still running at the time limit. |
 | `--script PATH` | None | Send the file's raw contents as terminal input. |
 | `--expect PATH` | None | Compare the screen with a file; used only in headless mode. |
 | `--columns N` | `80` | Set the screen width to a positive integer. |
@@ -71,6 +73,13 @@ Run `yildun --help` for the executable's option list.
 
 Use a positive timeout long enough for the command to produce its output. The headless loop stops when the time limit is reached or the child is no longer alive. It does not guarantee that the command has finished when the snapshot is taken, and closing the session ends a child that is still running.
 
-The executable does not propagate the child command's exit status. Without a failing `--expect` comparison or another Yildun error, the executable can succeed even when the command fails. Use a fixture to assert terminal output; use your test runner's process execution facilities when you need to assert a command's exit status.
+Without `--exit-status`, the executable can succeed even when the command fails. With it, Yildun exits with the command's status, with 128 plus the signal number when a signal ended the command, or with `124` when the time limit came first:
+
+```sh
+yildun --headless --exit-status --timeout 5 --command 'exit 3'
+echo $?  # 3
+```
+
+A failing `--expect` comparison exits with status 1 and takes precedence. Usage, settings, and startup errors also exit with status 1.
 
 Settings still load in headless mode. `--command` replaces profile-specific launch settings, but a malformed settings file can prevent startup. See [Configuration](configuration.md).

@@ -20,6 +20,12 @@ Or launch a command instead of that profile:
 yildun --command 'sh'
 ```
 
+Or start another configured profile:
+
+```sh
+yildun --profile work
+```
+
 `--command` creates a temporary command profile with no profile environment overrides and uses the directory from which you launched Yildun. It replaces the selected profile's command, environment overrides, and working directory; other settings, such as the scrollback limit, still load.
 
 For a source checkout, run `bundle install` and use `bundle exec exe/yildun` from the repository directory.
@@ -44,13 +50,15 @@ Pasting uses the input sent by your outer terminal. There is no separate clipboa
 
 ## Read output
 
-The console renders text from the current screen. The underlying session parses terminal control sequences and keeps bounded scrollback, but the console does not reproduce each cell's color or style, display an application cursor, or offer a scrollback browser.
+The console draws the current screen with its colors, text styles, and cursor, and passes hyperlinks on to the outer terminal. The underlying session keeps bounded scrollback, but the console does not offer a scrollback browser.
 
-When the child process ends, Yildun restores terminal input mode and clears its console display. Use [headless mode](headless.md) to keep a plain-text screen snapshot in a file.
+When a program asks for application cursor keys, mouse reporting, focus events, or bracketed paste, the console requests the same from the outer terminal. What works depends on what that terminal supports.
+
+The console uses the outer terminal's alternate screen. When the child process ends, Yildun restores terminal input mode and the screen you started from. Add `--exit-status` to exit with the child's status. Use [headless mode](headless.md) to keep a plain-text screen snapshot in a file.
 
 ## Tabs, panes, search, and links
 
-The Ruby library includes tab management, pane state, search, selection, links, and session-state helpers. The executable's console does not provide a tab bar, pane layout, search field, clickable links, or session restoration.
+The Ruby library includes tab management, pane state, search, selection, links, and session-state helpers. The executable's console does not provide a tab bar, pane layout, search field, or session restoration.
 
 The default settings contain entries such as `cmd+t`, `cmd+d`, and `cmd+f`, but the console does not dispatch those keymap actions. Changing them does not create working console shortcuts. Use the shell's own controls for interactive work; use the Ruby APIs when embedding Yildun in another interface.
 

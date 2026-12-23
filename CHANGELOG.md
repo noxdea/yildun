@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Draw colors, text styles, hyperlinks, and the application cursor in the interactive console, and write only the rows that changed.
+- Pass the input modes a program requests on to the outer terminal, so application cursor keys, mouse reporting, focus events, and bracketed paste work inside the console.
+- Use the outer terminal's alternate screen, which restores its previous contents on exit, and stop scrolling the first row out of view.
+- Add `--exit-status` to exit with the command's status, and `--profile` to start a named profile.
+- Capture all output of a command that exits before headless mode has read it.
+- Report usage, settings, and startup errors in one line with a failing status, including interactive mode without a TTY.
+- Read command output from the right rows after older ones leave the scrollback, find file links under any of their columns, and reap the process that opens a link.
+- Accept a byte order mark in the settings file, and reject one that is not a JSON object.
+
 ## 0.1.0 - 2026-09-21
 
 - Initial release.

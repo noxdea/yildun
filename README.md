@@ -73,7 +73,8 @@ yildun --headless --command 'printf "hello\n"'
 `--headless` prints the final screen and exits. `--script PATH` sends file
 contents to the session, while `--expect PATH` compares the final screen
 with a fixture. Use `--columns`, `--rows`, and `--timeout` when a test needs
-specific dimensions or more time.
+specific dimensions or more time, and `--exit-status` to exit with the
+command's status.
 
 ## Configuration
 

@@ -61,12 +61,12 @@ Loading follows these rules:
 
 1. Start with built-in defaults.
 2. Recursively merge objects from the settings file; supplied scalar values and arrays replace their defaults.
-3. Without `--command`, resolve the profile named by `default_profile`.
+3. Without `--command`, resolve the profile named by `--profile` or `default_profile`.
 4. With `--command`, skip named-profile resolution and use a temporary command profile with no profile environment overrides and the current launch directory.
 
 Adding `profiles.work` keeps the built-in `profiles.default`. An empty `env` object does not remove inherited entries when overriding an existing profile. Use a complete executable-and-arguments array when changing a profile's command; the array replaces the previous array.
 
-There is no `--profile` selector in the executable. Select a different profile by changing `default_profile`; Ruby callers can select a named profile with `Yildun.profile(settings, name)`.
+Select a different profile with `yildun --profile NAME`, or by changing `default_profile`. Ruby callers can select a named profile with `Yildun.profile(settings, name)`.
 
 ## Settings that affect the console
 

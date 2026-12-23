@@ -4,40 +4,74 @@
 require "optparse"
 require "yildun"
 
-options = {columns: 80, rows: 24, timeout: 0.2}
-OptionParser.new do |parser|
-  parser.banner = "Usage: yildun [options]"
-  parser.on("--command COMMAND", "shell command") { |value| options[:command] = value }
-  parser.on("--columns N", Integer) { |value| options[:columns] = value }
-  parser.on("--rows N", Integer) { |value| options[:rows] = value }
-  parser.on("--timeout SECONDS", Float) { |value| options[:timeout] = value }
-  parser.on("--headless", "print the terminal screen and exit") { options[:headless] = true }
-  parser.on("--script PATH", "send script contents to the shell") { |value| options[:script] = value }
-  parser.on("--expect PATH", "compare the headless screen with a file") { |value| options[:expect] = value }
-  parser.on("--version") { puts Yildun::VERSION; exit }
-end.parse!
+def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
-settings = Yildun::Settings.load
-profile = options[:command] ? Yildun::Profile.new("command", [options[:command]], {}, Dir.pwd) : Yildun.profile(settings)
+# Read until the time limit, or until the child has exited and its remaining output is drained.
+def pump_until(terminal, deadline)
+  loop do
+    running = terminal.session.alive?
+    data = terminal.session.read(timeout: running ? 0.05 : 0.25)
+    break if data.nil? || clock >= deadline || (!running && data.empty?)
+  end
+end
+
+# Follows shell conventions: 128 plus the signal number, and 124 when the time limit came first.
+def child_exit_code(session)
+  return 124 if session.alive?
+
+  session.status&.exitstatus || 128 + (session.status&.termsig || 0)
+end
+
+app = nil
 begin
+  options = {columns: 80, rows: 24, timeout: 0.2}
+  OptionParser.new do |parser|
+    parser.banner = "Usage: yildun [options]"
+    parser.on("--command COMMAND", "shell command") { |value| options[:command] = value }
+    parser.on("--profile NAME", "start the named profile instead of the default") { |value| options[:profile] = value }
+    parser.on("--columns N", Integer) { |value| options[:columns] = value }
+    parser.on("--rows N", Integer) { |value| options[:rows] = value }
+    parser.on("--timeout SECONDS", Float) { |value| options[:timeout] = value }
+    parser.on("--headless", "print the terminal screen and exit") { options[:headless] = true }
+    parser.on("--exit-status", "exit with the command's status") { options[:exit_status] = true }
+    parser.on("--script PATH", "send script contents to the shell") { |value| options[:script] = value }
+    parser.on("--expect PATH", "compare the headless screen with a file") { |value| options[:expect] = value }
+    parser.on("--version") { puts Yildun::VERSION; exit }
+  end.parse!
+
+  unless options[:headless] || STDIN.tty? && STDOUT.tty?
+    raise ArgumentError, "interactive mode needs a TTY; use --headless for scripted sessions"
+  end
+
+  expected = File.read(options[:expect]).strip if options[:headless] && options[:expect]
+  script = File.binread(options[:script]) if options[:script]
+  settings = Yildun::Settings.load
+  profile = if options[:command]
+    Yildun::Profile.new("command", [options[:command]], {}, Dir.pwd)
+  else
+    name = options[:profile] || settings.fetch("default_profile")
+    raise ArgumentError, "unknown profile: #{name}" unless settings.fetch("profiles").key?(name.to_s)
+
+    Yildun.profile(settings, name)
+  end
   app = Yildun::App.new(settings: settings, profile: profile, columns: options[:columns], rows: options[:rows])
+rescue OptionParser::ParseError, ArgumentError, SystemCallError => error
+  abort "yildun: #{error.message}"
+end
+
+begin
   terminal = app.active_terminal
-  terminal.input(File.binread(options[:script])) if options[:script]
+  terminal.input(script) if script
 
   if options[:headless]
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + options[:timeout]
-    terminal.pump(timeout: 0.05) while Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline && terminal.session.alive?
+    pump_until(terminal, clock + options[:timeout])
     output = terminal.screen.text
-    if options[:expect]
-      expected = File.read(options[:expect]).strip
-      abort "headless output did not match #{options[:expect]}" unless output.strip == expected
-    end
+    abort "headless output did not match #{options[:expect]}" if expected && output.strip != expected
     puts output
-  elsif STDIN.tty? && STDOUT.tty?
-    Yildun::Console.new(terminal).run
   else
-    warn "Yildun needs a TTY for interactive mode; use --headless for scripted sessions."
+    Yildun::Console.new(terminal).run
   end
+  exit child_exit_code(terminal.session) if options[:exit_status]
 ensure
-  app&.active_tab&.close
+  app.active_tab.close
 end
