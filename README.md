@@ -32,7 +32,8 @@ and the Turkish *yıldız*, “star.”
 ## Features
 
 - Tarazed-backed terminal sessions with profiles and tabs
-- Pane state, configurable keymaps, scrollback search, and OSC 8 links
+- Scrollback browsing and search in the console
+- Pane state, configurable keymaps, and OSC 8 links
 - JSONC settings with fail-fast validation
 - Headless command, script, and expected-screen modes for testing
 - Pure Ruby; no WebView, JavaScript engine, SSH client, or multiplexer
@@ -60,6 +61,9 @@ Run a specific shell command:
 ```sh
 yildun --command 'printf "hello\n"'
 ```
+
+Press Ctrl+] and then `c` for a new tab, `n` for the next one, `[` to scroll, or
+`/` to search. The [usage guide](docs/usage.md) lists all keys.
 
 Interactive mode needs terminal input and output. In a script or CI job, use
 `--headless` instead.

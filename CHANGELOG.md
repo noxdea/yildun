@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add tabs, scrollback browsing, and scrollback search to the console. They start with Ctrl+], which the `console.prefix` setting changes or turns off. Press it twice to send it to the program.
+- Pass the bell, the cursor style, and the Kitty keyboard protocol on to the outer terminal.
+- Wait for programs that redraw their screen in one piece, and show large amounts of output about 1.7 times as fast.
+
 ## 0.1.1 - 2026-12-24
 
 - Security: Require Tarazed 0.2.8, which fixes command injection through terminal replies.

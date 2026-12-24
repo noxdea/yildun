@@ -34,8 +34,7 @@ class ExecutableTest < Minitest::Test
   end
 
   def test_profile_option_selects_a_named_profile
-    FileUtils.mkdir_p(File.join(@config, "yildun"))
-    File.write(File.join(@config, "yildun", "settings.jsonc"),
+    settings(
       '{"profiles": {"greet": {"command": ["sh", "-c", "echo $GREETING"], "env": {"GREETING": "from-profile"}}}}')
     output, = yildun("--headless", "--timeout", "10", "--profile", "greet")
     assert_includes output, "from-profile"
@@ -74,7 +73,84 @@ class ExecutableTest < Minitest::Test
     outer&.close
   end
 
+  def test_console_opens_switches_and_closes_tabs
+    settings('{"profiles": {"default": {"command": ["sh"], "env": {"PS1": "second> "}}}}')
+    outer = console("PS1='first> ' exec sh") { |screen| screen.text.include?("first>") }
+    outer.write("\x1dc")
+    wait_for(outer) { |screen| screen.lines[0] == "second>" }
+    assert_equal " 1 command  2 default", outer.grid.lines[4]
+    assert_equal [{}, {inverse: true}], [1, 13].map { |column| outer.grid[4, column].attributes }
+
+    outer.write("stty size\r")
+    wait_for(outer) { |screen| screen.lines.include?("4 40") }
+    outer.write("\x1d1")
+    wait_for(outer) { |screen| screen.lines[0] == "first>" }
+    outer.write("\x1dnexit\r")
+    wait_for(outer) { |screen| screen.lines[0] == "first>" && screen.lines[4].empty? }
+    outer.write("stty size\r")
+    wait_for(outer) { |screen| screen.lines.include?("5 40") }
+    outer.write("\x1dx")
+    wait_for(outer) { |screen| !screen.alternate? }
+  ensure
+    outer&.close
+  end
+
+  def test_console_scrolls_and_searches_the_history
+    outer = console("seq 1 50; cat") { |screen| screen.lines.include?("50") }
+    outer.write("\x1d[g")
+    wait_for(outer) { |screen| screen.lines[0] == "1" }
+    assert_match(%r{\A line 1/51  / search}, outer.grid.lines[4])
+    refute outer.grid.cursor_visible
+
+    outer.write("/33\r")
+    wait_for(outer) { |screen| screen.lines[4].include?('"33" 1/1') }
+    row = outer.grid.lines.index("33")
+    assert_equal 2, outer.grid[row, 0].background
+    outer.write("qback\r")
+    wait_for(outer) { |screen| screen.lines.count("back") == 2 }
+    assert outer.grid.cursor_visible
+  ensure
+    outer&.close
+  end
+
+  def test_console_sends_the_prefix_key_on_request_and_inside_pastes
+    outer = console("stty raw -echo; printf '\\033[?2004hready\\r\\n'; cat -v") { |screen| screen.lines[0] == "ready" }
+    outer.write("a\x1d\x1db\e[200~c\x1dn\e[201~d")
+    wait_for(outer) { |screen| screen.lines[1].end_with?("d") }
+    assert_equal "a^]b^[[200~c^]n^[[201~d", outer.grid.lines[1]
+    outer.write("\x1d")
+    wait_for(outer) { |screen| screen.lines[4].include?("c new") }
+    refute outer.vt.modes[2004]
+  ensure
+    outer&.close
+  end
+
+  def test_console_passes_on_the_cursor_style_keyboard_mode_and_bell
+    outer = console("printf '\\033[5 q\\033[>1u\\a>'; sleep 30") { |screen| screen.lines[0] == ">" }
+    assert_equal [:bar, true, true, 1], [outer.grid.cursor_shape, outer.grid.cursor_blink, outer.vt.disambiguate_keys?, outer.vt.bell_count]
+  ensure
+    outer&.close
+  end
+
+  def test_console_prefix_can_be_changed_or_turned_off
+    settings('{"console": {"prefix": "ctrl+a"}}')
+    outer = console("cat") { |screen| screen.alternate? }
+    outer.write("\x01")
+    wait_for(outer) { |screen| screen.lines[4].include?("c new") }
+    settings('{"console": {"prefix": "alt+x"}}')
+    output, status = yildun("--headless", "--command", "true")
+    refute_predicate status, :success?
+    assert_equal "yildun: invalid settings: console.prefix must look like \"ctrl+]\"\n", output
+  ensure
+    outer&.close
+  end
+
   private
+
+  def settings(text)
+    FileUtils.mkdir_p(File.join(@config, "yildun"))
+    File.write(File.join(@config, "yildun", "settings.jsonc"), text)
+  end
 
   def command = [RbConfig.ruby, "-W0", "-I#{File.join(ROOT, 'lib')}", File.join(ROOT, "exe", "yildun")]
 
@@ -83,7 +159,7 @@ class ExecutableTest < Minitest::Test
   end
 
   def console(program, &ready)
-    outer = Tarazed::PTY.new(command: [*command, "--command", program], columns: 20, rows: 5,
+    outer = Tarazed::PTY.new(command: [*command, "--command", program], columns: 40, rows: 5,
       env: {"XDG_CONFIG_HOME" => @config, "RUBYOPT" => nil})
     wait_for(outer, &ready)
     outer

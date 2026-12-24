@@ -41,9 +41,24 @@ module Yildun
   end
 
   class Console
-    def initialize: (untyped terminal, ?input: untyped, ?output: untyped) -> void
+    def initialize: (App | Terminal target, ?input: untyped, ?output: untyped) -> void
     def run: () -> untyped
     def render: () -> untyped
+  end
+
+  class ScrollView
+    attr_reader query: String?
+    def initialize: (untyped screen, height: Integer) -> void
+    def height=: (Integer value) -> untyped
+    def scroll: (Integer rows) -> self
+    def page: (Integer pages) -> self
+    def to_start: () -> self
+    def to_end: () -> self
+    def search: (String query) -> self
+    def older_match: () -> self
+    def newer_match: () -> self
+    def rows: () -> Array[Array[untyped]]
+    def status: () -> String
   end
 
   class Pane
@@ -84,5 +99,7 @@ module Yildun
     def open_tab: (?profile: untyped, ?cwd: String, ?columns: Integer, ?rows: Integer) -> Tab
     def open_tab_here: (?profile: untyped, ?columns: Integer, ?rows: Integer) -> Tab
     def close_active: () -> untyped
+    def close: (Tab tab) -> untyped
+    def select: (Integer index) -> untyped
   end
 end

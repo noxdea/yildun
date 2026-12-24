@@ -9,8 +9,17 @@ module Yildun
     ATTRIBUTES = {bold: 1, dim: 2, italic: 3, blink: 5, inverse: 7, hidden: 8, strikethrough: 9}.freeze
     private_constant :INPUT_MODES, :ATTRIBUTES
 
-    def initialize(terminal, input: $stdin, output: $stdout)
-      @terminal, @input, @output = terminal, input, output
+    CURSOR_SHAPES = {block: 1, underline: 3, bar: 5}.freeze
+    FRAME_SECONDS = 1.0 / 60
+    HINT = "c new  n/p next/previous  1-9 select  x close  [ scroll  / search"
+    KEY = /\e\[[0-9;]*[A-Za-z~]|\eO.|./mn
+    private_constant :CURSOR_SHAPES, :FRAME_SECONDS, :HINT, :KEY
+
+    # Accepts an App, or a single Terminal, which has no tabs.
+    def initialize(target, input: $stdin, output: $stdout)
+      @app = target if target.respond_to?(:active_terminal)
+      @single, @input, @output = target, input, output
+      @prefix, @prefix_name = parse_prefix(@app.settings.fetch("console").to_h["prefix"]) if @app
     end
 
     def run
@@ -18,14 +27,16 @@ module Yildun
 
       @input.raw do
         @output.write("\e[?1049h\e[2J")
-        @drawn, @modes, @size = [], {}, nil
+        @drawn, @modes, @size, @changed, @drawn_at = [], {}, nil, true, 0
         loop do
-          resized = resize
-          draw if @terminal.pump(timeout: 0.02) || resized
-          break unless @terminal.session.alive?
-          next unless IO.select([@input], nil, nil, 0.02)
+          @changed = true if resize
+          received = pump
+          break unless reap
+          draw if @changed && !waiting_for_frame?
+          next unless IO.select([@input], nil, nil, received ? 0 : 0.02)
 
-          @terminal.input(@input.read_nonblock(4096))
+          receive(@input.read_nonblock(4096))
+          break if @closed
         rescue IO::WaitReadable
           retry
         rescue EOFError, Errno::EIO
@@ -33,25 +44,165 @@ module Yildun
         end
       ensure
         enabled = INPUT_MODES.select { |mode| @modes&.fetch(mode, false) }
-        @output.write(enabled.map { |mode| "\e[?#{mode}l" }.join, "\e[0m\e[?25h\e[?1049l")
+        @output.write(enabled.map { |mode| "\e[?#{mode}l" }.join)
+        @output.write("\e[<u") if @keyboard
+        @output.write("\e[0 q") if @cursor_style.to_i.positive?
+        @output.write("\e[0m\e[?25h\e[?1049l")
         @output.flush
       end
     end
 
     def render
       @output.write("\e[H")
-      @terminal.screen.lines.each { |line| @output.write("\e[2K#{line}\r\n") }
+      terminal.screen.lines.each { |line| @output.write("\e[2K#{line}\r\n") }
       @output.flush
     end
 
     private
 
+    def terminal = @app ? @app.active_terminal : @single
+    def tabs = @app ? @app.tabs : []
+
+    def pump
+      received = terminal.pump(timeout: 0.02)
+      tabs.each { |tab| tab.terminal.pump unless tab.terminal.equal?(terminal) }
+      bells = tabs.sum { |tab| tab.terminal.session.vt.bell_count }
+      @output.write("\a") if bells > @bells.to_i
+      @bells = bells
+      @changed = true if received
+      received
+    end
+
+    # Closes the tabs whose program has ended. The last one stays open so that its status can be read.
+    def reap
+      return terminal.session.alive? if tabs.length < 2
+
+      ended = tabs.reject { |tab| tab.terminal.session.alive? }
+      ended.each { |tab| close_tab(tab) if tabs.length > 1 }
+      ended.empty? || terminal.session.alive?
+    end
+
+    def close_tab(tab)
+      leave_view if tab.equal?(@app.active_tab)
+      return @closed = true.tap { tab.close } if tabs.length == 1
+
+      @app.close(tab)
+      layout
+    end
+
+    # Programs that redraw in one piece ask for the screen to stay still until they finish.
+    def waiting_for_frame?
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      now - @drawn_at < (terminal.session.vt.synchronized? ? 0.15 : FRAME_SECONDS)
+    end
+
+    def receive(bytes)
+      @changed = true
+      until bytes.empty?
+        if @prefixed then bytes = run_command(bytes)
+        elsif @view then bytes = control_view(bytes)
+        else
+          @message = nil
+          before, prefix, after = split_prefix(bytes)
+          terminal.input(before) unless before.empty?
+          @prefixed = true if prefix
+          bytes = after
+        end
+      end
+    end
+
+    # Pasted text may contain the prefix byte.
+    def split_prefix(bytes)
+      return [bytes, nil, ""] unless @prefix
+
+      offset = 0
+      while (match = /\e\[20[01]~|#{@prefix}/n.match(bytes, offset))
+        case match[0]
+        when "\e[200~" then @pasting = true
+        when "\e[201~" then @pasting = false
+        else return [match.pre_match, match[0], match.post_match] unless @pasting
+        end
+        offset = match.end(0)
+      end
+      [bytes, nil, ""]
+    end
+
+    def run_command(bytes)
+      @prefixed = false
+      key = bytes[/\A#{@prefix}/n]
+      if key
+        terminal.input(key)
+        return bytes.byteslice(key.bytesize..)
+      end
+
+      key = bytes[KEY]
+      case key
+      when "c" then open_tab
+      when "n" then @app.next_tab
+      when "p" then @app.previous_tab
+      when "1".."9" then @app.select(key.to_i - 1)
+      when "x" then close_tab(@app.active_tab)
+      when "[" then open_view
+      when "/" then open_view.then { @typed = +"".b }
+      end
+      bytes.byteslice(key.bytesize..)
+    end
+
+    def open_tab
+      @app.open_tab_here(columns: @size[1], rows: @size[0])
+      layout
+    rescue ArgumentError, SystemCallError => error
+      @message = error.message
+    end
+
+    def open_view = @view = ScrollView.new(terminal.screen, height: @size[0] - 1)
+    def leave_view = @view = @typed = nil
+
+    def control_view(bytes)
+      key = bytes[KEY]
+      @typed ? type_query(key) : scroll_view(key)
+      bytes.byteslice(key.bytesize..)
+    end
+
+    def type_query(key)
+      case key
+      when "\r", "\n"
+        @view.search(typed_query)
+        @typed = nil
+      when "\e", "\x03" then @typed = nil
+      when "\x7f", "\b" then @typed = typed_query.chop.b
+      when "\x15" then @typed = +"".b
+      else @typed << key if key.bytesize == 1 && key.ord >= 32
+      end
+    end
+
+    def typed_query = @typed.dup.force_encoding(Encoding::UTF_8).scrub("")
+
+    def scroll_view(key)
+      case key
+      when "k", "\e[A", "\eOA" then @view.scroll(-1)
+      when "j", "\e[B", "\eOB" then @view.scroll(1)
+      when "b", "\x02", "\e[5~" then @view.page(-1)
+      when "f", " ", "\x06", "\e[6~" then @view.page(1)
+      when "g", "\e[H", "\eOH", "\e[1~" then @view.to_start
+      when "G", "\e[F", "\eOF", "\e[4~" then @view.to_end
+      when "n" then @view.older_match
+      when "N" then @view.newer_match
+      when "/" then @typed = +"".b
+      when "q", "\e", "\x03" then leave_view
+      end
+    end
+
     def draw
-      screen = @terminal.screen
-      rows = screen.cells.map { |cells| styled_row(cells) }
+      screen = terminal.screen
+      height, columns = @size
+      status = status_row(columns)
+      rows = (@view ? @view.rows : screen.cells).first(status ? height - 1 : height).map { |cells| styled_row(fit(cells, columns), columns) }
+      rows.fill("\e[0m\e[K", rows.length...(height - 1)) << status if status
       changed = rows.each_index.reject { |index| rows[index] == @drawn[index] }
-      cursor = [screen.cursor_x, screen.cursor_y, screen.cursor_visible]
+      cursor = [screen.cursor_x, screen.cursor_y, screen.cursor_visible && !@view && screen.cursor_y < (status ? height - 1 : height)]
       modes = mode_changes
+      @changed, @drawn_at = false, Process.clock_gettime(Process::CLOCK_MONOTONIC)
       return if changed.empty? && modes.empty? && cursor == @cursor
 
       bytes = +"\e[?25l#{modes}"
@@ -63,15 +214,72 @@ module Yildun
       @drawn, @cursor = rows, cursor
     end
 
-    # Turning a mouse mode off can cancel the one that replaced it, so the disabled modes go first.
-    def mode_changes
-      wanted = INPUT_MODES.to_h { |mode| [mode, @terminal.session.vt.modes[mode] ? true : false] }
-      changed = wanted.reject { |mode, enabled| enabled == @modes.fetch(mode, false) }
-      @modes = wanted
-      changed.sort_by { |_, enabled| enabled ? 1 : 0 }.map { |mode, enabled| "\e[?#{mode}#{enabled ? 'h' : 'l'}" }.join
+    # Rows from before a resize can be wider than the console.
+    def fit(cells, columns) = cells.length > columns ? cells.first(columns) : cells
+
+    def status_row(columns)
+      text = if @message then " #{@message}"
+      elsif @prefixed then " #{HINT}  #{@prefix_name} send it"
+      elsif @typed then " Search: #{typed_query}"
+      elsif @view then " #{@view.status}  / search  n older  N newer  q close"
+      elsif tabs.length < 2 then return
+      else return tab_row(columns)
+      end
+      "\e[0;7m#{clip(text, columns)}\e[0m\e[K"
     end
 
-    def styled_row(cells)
+    def tab_row(columns)
+      row, used = +"\e[0m", 0
+      tabs.each_with_index do |tab, index|
+        title = tab.terminal.session.vt.title.to_s
+        label = clip(" #{index + 1} #{title.empty? ? tab.title : title} ", [columns - used, 24].min)
+        used += text_width(label)
+        row << (index == @app.active_index ? "\e[7m#{label}\e[0m" : label)
+      end
+      row << (used < columns ? "\e[K" : "")
+    end
+
+    # Titles and messages can come from program output.
+    def clip(text, columns)
+      width = 0
+      text.scrub("").gsub(/[[:cntrl:]]/, "").each_char.take_while { |char| (width += Tarazed::Grid.width(char)) <= columns }.join
+    end
+
+    def text_width(text) = text.each_char.sum { |char| Tarazed::Grid.width(char) }
+
+    # Turning a mouse mode off can cancel the one that replaced it, so the disabled modes go first.
+    # The console reads the keys itself while a view or the prefix is open.
+    def mode_changes
+      vt = terminal.session.vt
+      own_keys = @view || @prefixed
+      wanted = INPUT_MODES.to_h { |mode| [mode, !own_keys && vt.modes[mode] ? true : false] }
+      changed = wanted.reject { |mode, enabled| enabled == @modes.fetch(mode, false) }
+      @modes = wanted
+      bytes = changed.sort_by { |_, enabled| enabled ? 1 : 0 }.map { |mode, enabled| "\e[?#{mode}#{enabled ? 'h' : 'l'}" }.join
+      keyboard = !own_keys && vt.disambiguate_keys?
+      bytes << (keyboard ? "\e[>1u" : "\e[<u") if keyboard != (@keyboard || false)
+      style = cursor_style(vt.grid)
+      bytes << "\e[#{style} q" if style != @cursor_style.to_i
+      @keyboard, @cursor_style = keyboard, style
+      bytes
+    end
+
+    def cursor_style(screen)
+      shape = CURSOR_SHAPES[screen.cursor_shape] or return 0
+      shape + (screen.cursor_blink ? 0 : 1)
+    end
+
+    def parse_prefix(name)
+      return if name.nil?
+
+      key = name.to_s[/\Actrl\+([a-z\[\]\\^_])\z/i, 1]
+      raise ArgumentError, "invalid settings: console.prefix must look like \"ctrl+]\"" if key.nil? || "[im".include?(key.downcase)
+
+      code = key.downcase.ord
+      ["(?:#{Regexp.escape((code & 0x1f).chr)}|\\e\\[#{code};5u)", "Ctrl+#{key.upcase}"]
+    end
+
+    def styled_row(cells, columns)
       length = cells.rindex { |cell| !blank?(cell) }.to_i + 1
       style = link = previous = nil
       row = +"\e[0m"
@@ -92,7 +300,7 @@ module Yildun
         row << cell.text
       end
       row << "\e]8;;\e\\" if link
-      row << "\e[0m\e[K" if length < cells.length
+      row << "\e[0m\e[K" if length < columns
       row
     end
 
@@ -130,15 +338,22 @@ module Yildun
     def safe_link(url) = (url if url&.match?(/\A[!-~]+\z/))
 
     def resize
-      rows, columns = @output.winsize
-      return if @size == [rows, columns] || !rows.positive? || !columns.positive?
+      size = @output.winsize
+      return if @size == size || !size.all?(&:positive?)
 
-      @size = [rows, columns]
+      @size = size
       @drawn = []
-      @terminal.resize(columns: columns, rows: rows)
+      layout
       true
     rescue SystemCallError, NoMethodError
       false
+    end
+
+    # The tab bar takes the last row.
+    def layout
+      rows = [@size[0] - (tabs.length > 1 ? 1 : 0), 1].max
+      (@app ? tabs.map(&:terminal) : [@single]).each { |item| item.resize(columns: @size[1], rows: rows) }
+      @view.height = [@size[0] - 1, 1].max if @view
     end
   end
 end

@@ -65,6 +65,6 @@ The commands in this guide use a POSIX shell on macOS or Linux. Tarazed also has
 | Shell cannot be started | Check `$SHELL`, the profile's `command`, and any configured `cwd`. The executable and directory must exist. |
 | `invalid settings` | Correct the syntax of `settings.jsonc`. See [Configuration](configuration.md). |
 | Headless output is missing or incomplete | Increase `--timeout`, and allow enough `--rows` and `--columns` for the output. |
-| Colors or configured font do not appear | The current console renders screen text. Appearance settings are not applied by this renderer. |
+| A configured font or theme does not appear | The console uses the font and colors of the outer terminal. |
 
 Continue with [Interactive usage](usage.md), [Headless sessions](headless.md), or [Configuration](configuration.md).

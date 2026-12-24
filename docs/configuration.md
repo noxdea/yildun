@@ -74,15 +74,16 @@ Select a different profile with `yildun --profile NAME`, or by changing `default
 | --- | --- | --- |
 | `default_profile` | `"default"` | Selects the profile used at startup. |
 | `profiles` | A login-shell profile | Defines commands, environment overrides, and optional working directories. |
-| `scrollback_limit` | `10000` | Sets the session's retained scrollback row limit; use a nonnegative integer. |
+| `scrollback_limit` | `10000` | Sets how many scrollback rows each tab keeps; use a nonnegative integer. |
+| `console.prefix` | `"ctrl+]"` | Sets the key that starts tab, scroll, and search commands, such as `"ctrl+a"`. Use `null` to send every key to the program. |
 
-The session retains scrollback, but the console does not expose a scrollback browser. Headless output also includes only the visible screen.
+Headless output includes only the visible screen.
 
 ## Appearance and other library settings
 
 Built-in settings also include `font`, `theme`, `cursor`, `background_opacity`, `shell_integration`, `links`, and `keymap`. The current console does not apply font, theme, cursor, or opacity settings, dispatch keymap actions, expose link opening, or automatically inject shell-integration scripts. These entries must be used by an embedding application to affect its interface.
 
-In particular, setting `"shell_integration": true` does not by itself add command-history markers to your shell, and the default `cmd+t`, `cmd+d`, and `cmd+f` bindings do not open console tabs, panes, or search. See [Interactive usage](usage.md) for the available controls.
+In particular, setting `"shell_integration": true` does not by itself add command-history markers to your shell, and the default `cmd+t`, `cmd+d`, and `cmd+f` bindings do nothing in the console, which uses `console.prefix` instead. See [Interactive usage](usage.md) for the available controls.
 
 ## Fix invalid settings
 

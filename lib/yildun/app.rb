@@ -25,12 +25,18 @@ module Yildun
       open_tab(profile: profile, cwd: active_terminal.cwd, columns: columns, rows: rows)
     end
 
-    def close_active
-      active_tab.close
-      @tabs.delete_at(@active_index)
-      return @active_index = 0 if @tabs.empty?
+    def close_active = close(active_tab)
 
-      @active_index = [@active_index, @tabs.length - 1].min
+    def close(tab)
+      index = @tabs.index(tab) or return
+      tab.close
+      @tabs.delete_at(index)
+      @active_index -= 1 if index < @active_index
+      @active_index = @active_index.clamp(0, [@tabs.length - 1, 0].max)
+    end
+
+    def select(index)
+      @active_index = index if index.between?(0, @tabs.length - 1)
     end
 
     def next_tab

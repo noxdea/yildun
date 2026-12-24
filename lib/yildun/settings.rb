@@ -14,6 +14,7 @@ module Yildun
       "profiles" => {"default" => {"command" => [ENV.fetch("SHELL", "sh"), "-l"], "env" => {}}},
       "default_profile" => "default",
       "links" => {"file_line" => {"pattern" => "([\\w./-]+):(\\d+)", "action" => "open_editor"}},
+      "console" => {"prefix" => "ctrl+]"},
       "keymap" => {"cmd+t" => "tab.new", "cmd+d" => "pane.split_right", "cmd+f" => "search.open"}
     }.freeze
 

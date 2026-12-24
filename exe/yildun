@@ -55,6 +55,7 @@ begin
     Yildun.profile(settings, name)
   end
   app = Yildun::App.new(settings: settings, profile: profile, columns: options[:columns], rows: options[:rows])
+  console = Yildun::Console.new(app)
 rescue OptionParser::ParseError, ArgumentError, SystemCallError => error
   abort "yildun: #{error.message}"
 end
@@ -69,9 +70,9 @@ begin
     abort "headless output did not match #{options[:expect]}" if expected && output.strip != expected
     puts output
   else
-    Yildun::Console.new(terminal).run
+    console.run
   end
-  exit child_exit_code(terminal.session) if options[:exit_status]
+  exit child_exit_code(app.active_terminal.session) if options[:exit_status]
 ensure
-  app.active_tab.close
+  app.tabs.each(&:close)
 end
