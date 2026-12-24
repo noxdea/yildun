@@ -28,7 +28,7 @@ exclude:
   - Gemfile.lock
   - Rakefile
   - yildun.gemspec
-  - yildun-0.1.0.gem
+  - yildun-0.1.1.gem
   - README.md
   - CHANGELOG.md
   - LICENSE.txt

@@ -24,5 +24,5 @@ Gem::Specification.new do |spec|
   spec.bindir = "exe"
   spec.executables = ["yildun"]
   spec.require_paths = ["lib"]
-  spec.add_dependency "tarazed", ">= 0.2.6", "< 0.3"
+  spec.add_dependency "tarazed", ">= 0.2.8", "< 0.3"
 end

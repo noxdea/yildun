@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - 2026-12-24
 
+- Security: Require Tarazed 0.2.8, which fixes command injection through terminal replies.
 - Draw colors, text styles, hyperlinks, and the application cursor in the interactive console, and write only the rows that changed.
 - Pass the input modes a program requests on to the outer terminal, so application cursor keys, mouse reporting, focus events, and bracketed paste work inside the console.
 - Use the outer terminal's alternate screen, which restores its previous contents on exit, and stop scrolling the first row out of view.
