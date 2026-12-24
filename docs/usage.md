@@ -46,7 +46,7 @@ Yildun forwards the bytes from your outer terminal to the session. Editing behav
 
 These are shell controls. If the outer terminal intercepts a key combination, Yildun does not receive it.
 
-Pasting uses the input sent by your outer terminal. There is no separate clipboard control in the console. Resize the outer terminal to resize the session; `--columns` and `--rows` set its initial size, but interactive rendering then follows the real terminal dimensions.
+Pasting uses the input sent by your outer terminal. Resize the outer terminal to resize the session; `--columns` and `--rows` set its initial size, but interactive rendering then follows the real terminal dimensions.
 
 ## Use tabs
 
@@ -62,7 +62,7 @@ Press the prefix key, Ctrl+], and then one more key. The last row lists the keys
 | `/` | Search the history. |
 | Ctrl+] | Send Ctrl+] to the program. |
 
-The last row shows the tabs when there is more than one. A tab uses the title that its program sets, or else the profile name. A new tab starts in the current tab's directory only if the shell reports it, which is what [Tarazed's shell integration](https://github.com/noxdea/tarazed#shell-integration) does. Otherwise it starts where the current tab started.
+The last row shows the tabs when there is more than one. A tab uses the title that its program sets, or else the profile name. A `*` marks a tab with new output, and a `!` one that rang the bell. A new tab starts in the current tab's directory only if the shell reports it, which is what [Tarazed's shell integration](https://github.com/noxdea/tarazed#shell-integration) does. Otherwise it starts where the current tab started.
 
 To use another prefix key, see [Configuration](configuration.md#settings-that-affect-the-console).
 
@@ -75,7 +75,11 @@ To use another prefix key, see [Configuration](configuration.md#settings-that-af
 | Home / End, `g` / `G` | Go to the oldest or newest line. |
 | `/`, text, Enter | Search. Lowercase text ignores case. |
 | `n` / `N` | Go to the next older or newer match. |
-| `q`, Escape | Return to the program. |
+| `v` | Select lines, starting with the match or the last line in view. Move to select more. |
+| `y` | Copy the selected lines and return to the program. |
+| `q`, Escape | Return to the program. Escape first ends a selection. |
+
+Yildun copies through the outer terminal, with an OSC 52 sequence. Some terminals ignore it or ask first. Programs in any tab can copy the same way, but cannot read the clipboard.
 
 The search starts at the newest match in view or above it. Programs keep running while you scroll, and the view stays on its text. The `scrollback_limit` setting controls how many lines are kept.
 

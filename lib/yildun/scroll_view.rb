@@ -17,17 +17,38 @@ module Yildun
 
     def height=(value)
       @height = value
-      scroll(0)
+      show(@top)
     end
 
+    # Moves the view, or the end of the selection when there is one.
     def scroll(rows)
-      @top = (@top + rows).clamp(first_row, bottom_top)
-      self
+      return show(@top + rows) unless @anchor
+
+      @selected = (@selected + rows).clamp(first_row, last_row - 1)
+      show(@top.clamp(@selected - @height + 1, @selected))
     end
 
     def page(pages) = scroll(pages * [@height - 1, 1].max)
-    def to_start = scroll(first_row - @top)
-    def to_end = scroll(bottom_top - @top)
+    def to_start = scroll(first_row - last_row)
+    def to_end = scroll(last_row - first_row)
+
+    # Selects whole rows, starting with the current match or else the last row in view.
+    def start_selection
+      hit = @hits[@hit] if @hit
+      @anchor = @selected = hit&.between?(@top, @top + @height - 1) ? hit : [@top + @height, last_row].min - 1
+      self
+    end
+
+    def clear_selection = @anchor = @selected = nil
+    def selecting? = !@anchor.nil?
+
+    # Rows that the program's output wrapped are joined.
+    def selected_text
+      return "" unless selecting? && selected_rows.max >= first_row
+
+      first, last = selected_rows.minmax.map { |row| [row - first_row, 0].max }
+      @screen.selection([0, first], [@screen.columns, last], history: true)
+    end
 
     # Selects the newest match at or above the bottom of the view. Lowercase queries ignore case.
     def search(query)
@@ -43,7 +64,11 @@ module Yildun
     def newer_match = move_hit(1)
 
     def rows
-      (@top...(@top + @height)).map { |row| highlight(cells_at(row), row) }
+      marked = selecting? ? Range.new(*selected_rows.minmax) : []
+      (@top...(@top + @height)).map do |row|
+        cells = highlight(cells_at(row), row)
+        marked.include?(row) ? cells.map { |cell| invert(cell) } : cells
+      end
     end
 
     def status
@@ -59,6 +84,16 @@ module Yildun
     def first_row = @screen.scrollback.total - @screen.scrollback.length
     def last_row = @screen.scrollback.total + @screen.cells.length
     def bottom_top = [last_row - @height, first_row].max
+    def selected_rows = [@anchor, @selected]
+
+    def show(row)
+      @top = row.clamp(first_row, bottom_top)
+      self
+    end
+
+    def invert(cell)
+      Tarazed::Cell.new(**cell.to_h, attributes: cell.attributes.merge(inverse: !cell.attributes[:inverse]))
+    end
 
     def cells_at(row)
       history = @screen.scrollback
@@ -80,8 +115,8 @@ module Yildun
       return self unless @hit
 
       row = @hits[@hit]
-      @top = row - @height / 2 unless row.between?(@top, @top + @height - 1)
-      scroll(0)
+      @selected = row if selecting?
+      show(row.between?(@top, @top + @height - 1) ? @top : row - @height / 2)
     end
 
     def highlight(cells, row)

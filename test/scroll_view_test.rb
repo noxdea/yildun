@@ -48,7 +48,30 @@ class ScrollViewTest < Minitest::Test
     assert_equal [[7, 9]], marked.reject(&:empty?)
   end
 
+  def test_selects_rows_across_the_history_and_follows_the_selection
+    assert_equal "8", @view.start_selection.selected_text
+    assert_equal %w[3 4 5], text(@view.scroll(-5))
+    assert_equal "3\n4\n5\n6\n7\n8", @view.selected_text
+    assert_equal [true] * 3, inverted
+    assert_equal %w[4 5 6 7 8], @view.scroll(1).selected_text.lines(chomp: true)
+    assert_equal [false, true, true], inverted
+    @view.clear_selection
+    assert_equal ["", [false] * 3], [@view.selected_text, inverted]
+    assert_equal "7", @view.search("7").start_selection.selected_text
+  end
+
+  def test_selected_text_joins_wrapped_rows_and_skips_rows_that_are_gone
+    print_lines(["#{"a" * 20}bc", "end"])
+    assert_equal "#{"a" * 20}bc\nend", @view.to_end.start_selection.scroll(-2).selected_text
+    print_lines(1..12)
+    assert_equal "end", @view.selected_text
+    print_lines(1..30)
+    assert_equal "", @view.selected_text
+  end
+
   private
+
+  def inverted = @view.rows.map { |cells| cells.all? { |cell| cell.attributes[:inverse] } }
 
   def print_lines(lines)
     lines.each { |line| @vt.feed("#{"\r\n" if @started}#{line}"); @started = true }

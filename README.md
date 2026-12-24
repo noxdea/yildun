@@ -32,7 +32,7 @@ and the Turkish *yıldız*, “star.”
 ## Features
 
 - Tarazed-backed terminal sessions with profiles and tabs
-- Scrollback browsing and search in the console
+- Scrollback browsing, search, and copying in the console
 - Pane state, configurable keymaps, and OSC 8 links
 - JSONC settings with fail-fast validation
 - Headless command, script, and expected-screen modes for testing

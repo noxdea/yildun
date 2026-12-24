@@ -113,6 +113,32 @@ class ExecutableTest < Minitest::Test
     outer&.close
   end
 
+  def test_console_copies_rows_and_passes_on_what_programs_copy
+    copied = []
+    outer = console("seq 1 50; printf '\\033]52;c;aGk=\\a'; cat", copied) { |screen| screen.lines.include?("50") }
+    wait_for(outer) { copied.any? }
+    outer.write("\x1d/33\rvjj")
+    wait_for(outer) { |screen| screen.lines[4].include?("y copy") }
+    outer.write("y")
+    wait_for(outer) { |screen| screen.lines[4].include?("Copied 3 lines") }
+    assert_equal ["hi", "33\n34\n35"], copied
+  ensure
+    outer&.close
+  end
+
+  def test_console_marks_tabs_with_news
+    settings('{"profiles": {"default": {"command": ["cat"]}}}')
+    outer = console("sleep 2; echo done; sleep 2; printf '\\a'; sleep 30") { |screen| screen.alternate? }
+    outer.write("\x1dc")
+    wait_for(outer) { |screen| screen.lines[4].start_with?(" 1 command  2 default") }
+    wait_for(outer) { |screen| screen.lines[4].start_with?(" 1 command*  2 default") }
+    wait_for(outer) { |screen| screen.lines[4].start_with?(" 1 command!  2 default") }
+    outer.write("\x1d1")
+    wait_for(outer) { |screen| screen.lines[4].start_with?(" 1 command  2 default") }
+  ensure
+    outer&.close
+  end
+
   def test_console_sends_the_prefix_key_on_request_and_inside_pastes
     outer = console("stty raw -echo; printf '\\033[?2004hready\\r\\n'; cat -v") { |screen| screen.lines[0] == "ready" }
     outer.write("a\x1d\x1db\e[200~c\x1dn\e[201~d")
@@ -158,9 +184,10 @@ class ExecutableTest < Minitest::Test
     Open3.capture2e({"XDG_CONFIG_HOME" => @config, "RUBYOPT" => nil}, *command, *arguments, stdin_data: "")
   end
 
-  def console(program, &ready)
+  def console(program, copied = [], &ready)
     outer = Tarazed::PTY.new(command: [*command, "--command", program], columns: 40, rows: 5,
       env: {"XDG_CONFIG_HOME" => @config, "RUBYOPT" => nil})
+    outer.vt.on_clipboard = ->(text) { copied << text }
     wait_for(outer, &ready)
     outer
   end

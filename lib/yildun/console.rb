@@ -28,6 +28,8 @@ module Yildun
       @input.raw do
         @output.write("\e[?1049h\e[2J")
         @drawn, @modes, @size, @changed, @drawn_at = [], {}, nil, true, 0
+        @bells, @marks = {}, {}
+        connect(terminal)
         loop do
           @changed = true if resize
           received = pump
@@ -65,12 +67,33 @@ module Yildun
 
     def pump
       received = terminal.pump(timeout: 0.02)
-      tabs.each { |tab| tab.terminal.pump unless tab.terminal.equal?(terminal) }
-      bells = tabs.sum { |tab| tab.terminal.session.vt.bell_count }
-      @output.write("\a") if bells > @bells.to_i
+      active = tabs.reject { |tab| tab.terminal.equal?(terminal) || !tab.terminal.pump }
+      bells = tabs.to_h { |tab| [tab, tab.terminal.session.vt.bell_count] }
+      rung = tabs.select { |tab| bells[tab] > @bells.fetch(tab, 0) }
+      @output.write("\a") if rung.any?
       @bells = bells
       @changed = true if received
+      mark_tabs(active, rung)
       received
+    end
+
+    # Shows which tabs wrote output or rang the bell since they were last in view.
+    def mark_tabs(active, rung)
+      active = [] if Process.clock_gettime(Process::CLOCK_MONOTONIC) - @laid_out_at < 0.5 # shells redraw their prompt
+      marks = active.to_h { |tab| [tab, "*"] }.merge(@marks, rung.to_h { |tab| [tab, "!"] })
+      marks = marks.select { |tab, _| tabs.include?(tab) && !tab.terminal.equal?(terminal) }
+      @changed = true if marks != @marks
+      @marks = marks
+    end
+
+    # Programs copy through the outer terminal, which decides whether to allow it.
+    def connect(terminal)
+      terminal.session.vt.on_clipboard = method(:copy)
+    end
+
+    def copy(text)
+      @output.write("\e]52;c;#{[text].pack("m0")}\a")
+      @output.flush
     end
 
     # Closes the tabs whose program has ended. The last one stays open so that its status can be read.
@@ -150,6 +173,7 @@ module Yildun
 
     def open_tab
       @app.open_tab_here(columns: @size[1], rows: @size[0])
+      connect(terminal)
       layout
     rescue ArgumentError, SystemCallError => error
       @message = error.message
@@ -189,8 +213,21 @@ module Yildun
       when "n" then @view.older_match
       when "N" then @view.newer_match
       when "/" then @typed = +"".b
-      when "q", "\e", "\x03" then leave_view
+      when "v" then @view.selecting? ? @view.clear_selection : @view.start_selection
+      when "y" then copy_selection
+      when "\e" then @view.selecting? ? @view.clear_selection : leave_view
+      when "q", "\x03" then leave_view
       end
+    end
+
+    def copy_selection
+      return unless @view.selecting?
+
+      text = @view.selected_text
+      copy(text) unless text.empty?
+      count = text.empty? ? 0 : text.count("\n") + 1
+      @message = "Copied #{count} #{count == 1 ? "line" : "lines"}"
+      leave_view
     end
 
     def draw
@@ -221,7 +258,8 @@ module Yildun
       text = if @message then " #{@message}"
       elsif @prefixed then " #{HINT}  #{@prefix_name} send it"
       elsif @typed then " Search: #{typed_query}"
-      elsif @view then " #{@view.status}  / search  n older  N newer  q close"
+      elsif @view&.selecting? then " #{@view.status}  y copy  Esc cancel"
+      elsif @view then " #{@view.status}  / search  n older  N newer  v select  q close"
       elsif tabs.length < 2 then return
       else return tab_row(columns)
       end
@@ -232,7 +270,7 @@ module Yildun
       row, used = +"\e[0m", 0
       tabs.each_with_index do |tab, index|
         title = tab.terminal.session.vt.title.to_s
-        label = clip(" #{index + 1} #{title.empty? ? tab.title : title} ", [columns - used, 24].min)
+        label = clip(" #{index + 1} #{title.empty? ? tab.title : title}#{@marks[tab]} ", [columns - used, 24].min)
         used += text_width(label)
         row << (index == @app.active_index ? "\e[7m#{label}\e[0m" : label)
       end
@@ -351,6 +389,7 @@ module Yildun
 
     # The tab bar takes the last row.
     def layout
+      @laid_out_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       rows = [@size[0] - (tabs.length > 1 ? 1 : 0), 1].max
       (@app ? tabs.map(&:terminal) : [@single]).each { |item| item.resize(columns: @size[1], rows: rows) }
       @view.height = [@size[0] - 1, 1].max if @view

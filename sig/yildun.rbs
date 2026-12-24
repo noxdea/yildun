@@ -57,6 +57,10 @@ module Yildun
     def search: (String query) -> self
     def older_match: () -> self
     def newer_match: () -> self
+    def start_selection: () -> self
+    def clear_selection: () -> nil
+    def selecting?: () -> bool
+    def selected_text: () -> String
     def rows: () -> Array[Array[untyped]]
     def status: () -> String
   end
