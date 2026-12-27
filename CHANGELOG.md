@@ -4,6 +4,7 @@
 
 - Add tabs, scrollback browsing, and scrollback search to the console. They start with Ctrl+], which the `console.prefix` setting changes or turns off. Press it twice to send it to the program.
 - Select and copy lines of the scrollback with `v` and `y`, and pass on what programs copy with OSC 52.
+- Fix command records and command output on Ruby 3.1, where Yildun's stand-in for `Data` broke Tarazed's.
 - Mark background tabs that wrote output or rang the bell.
 - Pass the bell, the cursor style, and the Kitty keyboard protocol on to the outer terminal.
 - Wait for programs that redraw their screen in one piece, and show large amounts of output about 1.7 times as fast.
