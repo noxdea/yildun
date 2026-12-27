@@ -126,6 +126,19 @@ class ExecutableTest < Minitest::Test
     outer&.close
   end
 
+  def test_console_goes_to_a_command_and_copies_its_output
+    copied = []
+    program = "printf '\\033]133;A\\a$ \\033]133;B\\amake\\n\\033]133;C\\aoops\\nfailed\\n\\033]133;D;2\\a'; seq 1 50; cat"
+    outer = console(program, copied) { |screen| screen.lines.include?("50") }
+    outer.write("\x1d[{")
+    wait_for(outer) { |screen| screen.lines[4].include?("$ make (exit 2)") && screen.lines.first == "$ make" }
+    outer.write("oy")
+    wait_for(outer) { copied.any? }
+    assert_equal ["oops\nfailed"], copied
+  ensure
+    outer&.close
+  end
+
   def test_console_marks_tabs_with_news
     settings('{"profiles": {"default": {"command": ["cat"]}}}')
     outer = console("sleep 2; echo done; sleep 2; printf '\\a'; sleep 30") { |screen| screen.alternate? }

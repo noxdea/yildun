@@ -71,6 +71,31 @@ class ScrollViewTest < Minitest::Test
 
   private
 
+  def test_goes_from_command_to_command_and_selects_their_output
+    run = lambda do |name, output, code|
+      @vt.feed("\r\n\e]133;A\a$ \e]133;B\a#{name}\r\n\e]133;C\a#{output.map { |line| "#{line}\r\n" }.join}\e]133;D;#{code}\a\e[A")
+    end
+    run.call("one", %w[a b], 0)
+    run.call("two", [], 2)
+    run.call("three", %w[c d e], 0)
+    @vt.feed("\r\n$ ")
+    view = Yildun::ScrollView.new(@grid, height: 3, commands: @vt.method(:commands))
+    assert_equal ["$ three", "c", "d"], text(view.older_command)
+    assert_match(/  \$ three\z/, view.status)
+    assert_equal "c\nd\ne", view.select_output.selected_text
+    view.clear_selection
+    assert_match(/  \$ two \(exit 2\)\z/, view.older_command.status)
+    refute view.select_output.selecting?
+    assert_equal ["$ one", "a", "b"], text(view.older_command)
+    assert_equal ["$ one", "a", "b"], text(view.older_command)
+    assert_equal "$ two", text(view.newer_command).first
+    refute_match(/\$/, view.scroll(-1).status)
+    assert_equal "a\nb", view.select_output.selected_text
+    print_lines(1..30)
+    assert_equal %w[21 22 23], text(view.tap(&:clear_selection).older_command.scroll(0))
+    assert_equal text, text(@view.older_command)
+  end
+
   def inverted = @view.rows.map { |cells| cells.all? { |cell| cell.attributes[:inverse] } }
 
   def print_lines(lines)

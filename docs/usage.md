@@ -75,9 +75,13 @@ To use another prefix key, see [Configuration](configuration.md#settings-that-af
 | Home / End, `g` / `G` | Go to the oldest or newest line. |
 | `/`, text, Enter | Search. Lowercase text ignores case. |
 | `n` / `N` | Go to the next older or newer match. |
+| `{` / `}` | Go to the previous or next command. The last row shows it, and its exit status if it failed. |
+| `o` | Select the output of the current command, or of the last one in view. |
 | `v` | Select lines, starting with the match or the last line in view. Move to select more. |
 | `y` | Copy the selected lines and return to the program. |
 | `q`, Escape | Return to the program. Escape first ends a selection. |
+
+`{`, `}`, and `o` need a shell that marks its commands, which [Tarazed's shell integration](https://github.com/noxdea/tarazed#shell-integration) does.
 
 Yildun copies through the outer terminal, with an OSC 52 sequence. Some terminals ignore it or ask first. Programs in any tab can copy the same way, but cannot read the clipboard.
 

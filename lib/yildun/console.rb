@@ -179,7 +179,7 @@ module Yildun
       @message = error.message
     end
 
-    def open_view = @view = ScrollView.new(terminal.screen, height: @size[0] - 1)
+    def open_view = @view = ScrollView.new(terminal.screen, height: @size[0] - 1, commands: terminal.method(:commands))
     def leave_view = @view = @typed = nil
 
     def control_view(bytes)
@@ -213,6 +213,9 @@ module Yildun
       when "n" then @view.older_match
       when "N" then @view.newer_match
       when "/" then @typed = +"".b
+      when "{" then @view.older_command
+      when "}" then @view.newer_command
+      when "o" then @view.select_output
       when "v" then @view.selecting? ? @view.clear_selection : @view.start_selection
       when "y" then copy_selection
       when "\e" then @view.selecting? ? @view.clear_selection : leave_view
@@ -259,7 +262,7 @@ module Yildun
       elsif @prefixed then " #{HINT}  #{@prefix_name} send it"
       elsif @typed then " Search: #{typed_query}"
       elsif @view&.selecting? then " #{@view.status}  y copy  Esc cancel"
-      elsif @view then " #{@view.status}  / search  n older  N newer  v select  q close"
+      elsif @view then " #{@view.status}  / search  n/N match  {} command  o output  v select  q close"
       elsif tabs.length < 2 then return
       else return tab_row(columns)
       end

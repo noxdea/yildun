@@ -10,8 +10,9 @@ module Yildun
 
     attr_reader :query
 
-    def initialize(screen, height:)
-      @screen, @height, @hits = screen, height, []
+    # commands returns the command records of the shell integration, whose rows are numbered the same way.
+    def initialize(screen, height:, commands: -> { [] })
+      @screen, @height, @commands, @hits = screen, height, commands, []
       @top = bottom_top
     end
 
@@ -22,6 +23,7 @@ module Yildun
 
     # Moves the view, or the end of the selection when there is one.
     def scroll(rows)
+      @command = nil
       return show(@top + rows) unless @anchor
 
       @selected = (@selected + rows).clamp(first_row, last_row - 1)
@@ -63,6 +65,29 @@ module Yildun
     def older_match = move_hit(-1)
     def newer_match = move_hit(1)
 
+    # Moves to the prompt of the command before the current one, or before the top of the view.
+    def older_command
+      row = @command&.prompt_row || (@top == bottom_top ? last_row : @top)
+      show_command(commands.reverse_each.find { |command| command.prompt_row < row })
+    end
+
+    def newer_command
+      row = @command&.prompt_row || @top
+      show_command(commands.find { |command| command.prompt_row > row })
+    end
+
+    # Selects what the current command wrote, or else the newest command that starts above the end of the view.
+    def select_output
+      command = @command || commands.reverse_each.find { |item| item.prompt_row < @top + @height } or return self
+      # The last row is the one of the next prompt.
+      first = [command.output_range.begin, command.prompt_row + 1, first_row].max
+      last = command.output_range.end - 1
+      return self if last < first
+
+      @anchor, @selected, @command = first, last, command
+      show(@top.clamp(@selected - @height + 1, @selected))
+    end
+
     def rows
       marked = selecting? ? Range.new(*selected_rows.minmax) : []
       (@top...(@top + @height)).map do |row|
@@ -73,6 +98,10 @@ module Yildun
 
     def status
       position = "line #{@top - first_row + 1}/#{last_row - first_row}"
+      if @command
+        failed = " (exit #{@command.exit_status})" unless @command.exit_status.zero?
+        return "#{position}  $ #{@command.input.lines.first.to_s.chomp}#{failed}"
+      end
       return position if @query.nil? || @query.empty?
       return "#{position}  \"#{@query}\" not found" unless @hit
 
@@ -85,6 +114,16 @@ module Yildun
     def last_row = @screen.scrollback.total + @screen.cells.length
     def bottom_top = [last_row - @height, first_row].max
     def selected_rows = [@anchor, @selected]
+
+    def commands = @commands.call.select { |command| command.prompt_row >= first_row }
+
+    def show_command(command)
+      return self unless command
+
+      @command = command
+      @selected = command.prompt_row if selecting?
+      show(command.prompt_row)
+    end
 
     def show(row)
       @top = row.clamp(first_row, bottom_top)
@@ -112,6 +151,7 @@ module Yildun
     end
 
     def show_hit
+      @command = nil
       return self unless @hit
 
       row = @hits[@hit]

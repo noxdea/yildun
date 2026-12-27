@@ -48,7 +48,7 @@ module Yildun
 
   class ScrollView
     attr_reader query: String?
-    def initialize: (untyped screen, height: Integer) -> void
+    def initialize: (untyped screen, height: Integer, ?commands: ^() -> Array[untyped]) -> void
     def height=: (Integer value) -> untyped
     def scroll: (Integer rows) -> self
     def page: (Integer pages) -> self
@@ -57,6 +57,9 @@ module Yildun
     def search: (String query) -> self
     def older_match: () -> self
     def newer_match: () -> self
+    def older_command: () -> self
+    def newer_command: () -> self
+    def select_output: () -> self
     def start_selection: () -> self
     def clear_selection: () -> nil
     def selecting?: () -> bool
