@@ -171,6 +171,19 @@ class ExecutableTest < Minitest::Test
     outer&.close
   end
 
+  def test_programs_in_the_console_learn_the_colors_of_the_outer_terminal
+    program = "stty raw -echo; printf '\\033[?2031h\\033]11;?\\a\\033]4;1;?\\a'; cat -v"
+    outer = console(program, theme: {background: [16, 32, 48], 1 => [1, 2, 3]}) { |screen| screen.lines[1].end_with?("0303^[\\") }
+    assert_equal "^[]11;rgb:1010/2020/3030^[\\^[]4;1;rgb:0101/0202/0303^[\\", outer.grid.lines.join
+
+    outer.vt.theme = {background: [250, 250, 250]}
+    outer.write("typed")
+    wait_for(outer) { |screen| screen.lines.join.include?("^[[?997;2n") && screen.lines.join.include?("typed") }
+    refute_match(/fafa|\?6/, outer.grid.lines.join)
+  ensure
+    outer&.close
+  end
+
   def test_console_prefix_can_be_changed_or_turned_off
     settings('{"console": {"prefix": "ctrl+a"}}')
     outer = console("cat") { |screen| screen.alternate? }
@@ -197,10 +210,11 @@ class ExecutableTest < Minitest::Test
     Open3.capture2e({"XDG_CONFIG_HOME" => @config, "RUBYOPT" => nil}, *command, *arguments, stdin_data: "")
   end
 
-  def console(program, copied = [], &ready)
+  def console(program, copied = [], theme: {}, &ready)
     outer = Tarazed::PTY.new(command: [*command, "--command", program], columns: 40, rows: 5,
       env: {"XDG_CONFIG_HOME" => @config, "RUBYOPT" => nil})
     outer.vt.on_clipboard = ->(text) { copied << text }
+    outer.vt.theme = theme
     wait_for(outer, &ready)
     outer
   end

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Tell programs in the console the colors of the outer terminal, so that Neovim, bat, and others choose a light or dark scheme, and follow when it changes.
+
 ## 0.1.2 - 2026-12-28
 
 - Add tabs, scrollback browsing, and scrollback search to the console. They start with Ctrl+], which the `console.prefix` setting changes or turns off. Press it twice to send it to the program.

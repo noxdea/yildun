@@ -13,7 +13,16 @@ module Yildun
     FRAME_SECONDS = 1.0 / 60
     HINT = "c new  n/p next/previous  1-9 select  x close  [ scroll  / search"
     KEY = /\e\[[0-9;]*[A-Za-z~]|\eO.|./mn
-    private_constant :CURSOR_SHAPES, :FRAME_SECONDS, :HINT, :KEY
+    # Every terminal answers the last question, which ends the wait for the ones that it ignores.
+    COLOR_QUESTIONS = "#{(0..15).map { |index| "\e]4;#{index};?\e\\" }.join}\e]10;?\e\\\e]11;?\e\\\e]12;?\e\\\e[c"
+    COLOR_ANSWER = %r{\e\](?:4;(\d{1,2})|1([012]));rgba?:(\h{1,4})/(\h{1,4})/(\h{1,4})(?:/\h{1,4})?(?:\a|\e\\)}n
+    LAST_ANSWER = /\e\[\?[\d;]*c/n
+    PARTIAL_ANSWER = %r{\e(?:\][\d;]*r?g?b?a?:?[\h/]*\e?|\[(?:\?[\d;]*)?)?\z}n
+    KEY_START = /\A\e\[?\z/n
+    SCHEME_CHANGE = /\e\[\?997;[12]n/n
+    ANSWER_SECONDS = 0.3
+    private_constant :CURSOR_SHAPES, :FRAME_SECONDS, :HINT, :KEY, :COLOR_QUESTIONS, :COLOR_ANSWER, :LAST_ANSWER,
+      :PARTIAL_ANSWER, :KEY_START, :SCHEME_CHANGE, :ANSWER_SECONDS
 
     # Accepts an App, or a single Terminal, which has no tabs.
     def initialize(target, input: $stdin, output: $stdout)
@@ -30,6 +39,8 @@ module Yildun
         @drawn, @modes, @size, @changed, @drawn_at = [], {}, nil, true, 0
         @bells, @marks = {}, {}
         connect(terminal)
+        resize
+        learn_colors
         loop do
           @changed = true if resize
           received = pump
@@ -37,7 +48,7 @@ module Yildun
           draw if @changed && !waiting_for_frame?
           next unless IO.select([@input], nil, nil, received ? 0 : 0.02)
 
-          receive(@input.read_nonblock(4096))
+          receive(take_answers(@input.read_nonblock(4096)))
           break if @closed
         rescue IO::WaitReadable
           retry
@@ -47,6 +58,7 @@ module Yildun
       ensure
         enabled = INPUT_MODES.select { |mode| @modes&.fetch(mode, false) }
         @output.write(enabled.map { |mode| "\e[?#{mode}l" }.join)
+        @output.write("\e[?2031l")
         @output.write("\e[<u") if @keyboard
         @output.write("\e[0 q") if @cursor_style.to_i.positive?
         @output.write("\e[0m\e[?25h\e[?1049l")
@@ -89,6 +101,52 @@ module Yildun
     # Programs copy through the outer terminal, which decides whether to allow it.
     def connect(terminal)
       terminal.session.vt.on_clipboard = method(:copy)
+      terminal.session.vt.theme = @theme if @theme
+    end
+
+    # Programs ask for the colors to choose a light or dark scheme, often before anything else.
+    def learn_colors
+      @output.write("\e[?2031h")
+      ask_colors
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + ANSWER_SECONDS
+      typed = +"".b
+      while @answers && (left = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)).positive?
+        typed << take_answers(@input.readpartial(4096)) if IO.select([@input], nil, nil, left)
+      end
+      # Late answers still count, but a terminal without any must not hold back the Escape key.
+      @late = !@answers.nil?
+      typed << @partial.slice!(KEY_START).to_s if @late
+    rescue EOFError, Errno::EIO
+      nil # The loop meets the end of the input again.
+    ensure
+      receive(typed) unless typed.to_s.empty?
+    end
+
+    def ask_colors
+      @answers, @partial, @late = {}, +"".b, false
+      @output.write(COLOR_QUESTIONS)
+      @output.flush
+    end
+
+    # Returns the input without what the outer terminal says about its colors.
+    def take_answers(bytes)
+      ask_colors if bytes.gsub!(SCHEME_CHANGE, "")
+      return bytes unless @answers
+
+      bytes = @partial + bytes
+      bytes.gsub!(COLOR_ANSWER) do
+        name = $1 ? $1.to_i : %i[foreground background cursor][$2.to_i]
+        @answers[name] = [$3, $4, $5].map { |part| (part.hex * 255.0 / (16**part.length - 1)).round }
+        ""
+      end
+      if bytes.sub!(LAST_ANSWER, "")
+        @theme, @answers = @answers, nil
+        (@app ? tabs.map(&:terminal) : [@single]).each { |item| item.session.vt.theme = @theme }
+        return bytes
+      end
+      @partial = bytes.slice!(PARTIAL_ANSWER) || +"".b
+      bytes << @partial.slice!(KEY_START).to_s if @late
+      bytes
     end
 
     def copy(text)
