@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Tell programs in the console the colors of the outer terminal, so that Neovim, bat, and others choose a light or dark scheme, and follow when it changes.
+- Draw the colors that programs change, such as the background that some Neovim schemes set, in the tab of the program.
 
 ## 0.1.2 - 2026-12-28
 

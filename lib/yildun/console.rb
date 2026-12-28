@@ -7,7 +7,8 @@ module Yildun
     # The outer terminal encodes keys, mouse events, and pastes, so it has to know what the program asked for.
     INPUT_MODES = [1, 1000, 1002, 1003, 1004, 1006, 2004].freeze
     ATTRIBUTES = {bold: 1, dim: 2, italic: 3, blink: 5, inverse: 7, hidden: 8, strikethrough: 9}.freeze
-    private_constant :INPUT_MODES, :ATTRIBUTES
+    COLORS = Tarazed::Palette.new
+    private_constant :INPUT_MODES, :ATTRIBUTES, :COLORS
 
     CURSOR_SHAPES = {block: 1, underline: 3, bar: 5}.freeze
     FRAME_SECONDS = 1.0 / 60
@@ -61,6 +62,7 @@ module Yildun
         @output.write("\e[?2031l")
         @output.write("\e[<u") if @keyboard
         @output.write("\e[0 q") if @cursor_style.to_i.positive?
+        @output.write("\e]112\a") if @cursor_color
         @output.write("\e[0m\e[?25h\e[?1049l")
         @output.flush
       end
@@ -293,6 +295,7 @@ module Yildun
 
     def draw
       screen = terminal.screen
+      @colors = Hash.new { |colors, name| colors[name] = changed_color(name) }
       height, columns = @size
       status = status_row(columns)
       rows = (@view ? @view.rows : screen.cells).first(status ? height - 1 : height).map { |cells| styled_row(fit(cells, columns), columns) }
@@ -359,8 +362,17 @@ module Yildun
       bytes << (keyboard ? "\e[>1u" : "\e[<u") if keyboard != (@keyboard || false)
       style = cursor_style(vt.grid)
       bytes << "\e[#{style} q" if style != @cursor_style.to_i
-      @keyboard, @cursor_style = keyboard, style
+      cursor_color = @colors[:cursor]
+      bytes << (cursor_color ? format("\e]12;#%02x%02x%02x\a", *cursor_color) : "\e]112\a") if cursor_color != @cursor_color
+      @keyboard, @cursor_style, @cursor_color = keyboard, style, cursor_color
       bytes
+    end
+
+    # The color that the program of the current tab gave a palette entry. Nil leaves it to the outer terminal.
+    def changed_color(name)
+      vt = terminal.session.vt
+      color = vt.color(name)
+      color unless color == (vt.theme[name] || COLORS[name])
     end
 
     def cursor_style(screen)
@@ -379,7 +391,7 @@ module Yildun
     end
 
     def styled_row(cells, columns)
-      length = cells.rindex { |cell| !blank?(cell) }.to_i + 1
+      length = @colors[:background] ? cells.length : cells.rindex { |cell| !blank?(cell) }.to_i + 1
       style = link = previous = nil
       row = +"\e[0m"
       cells.first(length).each do |cell|
@@ -418,11 +430,13 @@ module Yildun
       ATTRIBUTES.each { |name, code| codes << code if attributes[name] } unless attributes.empty?
       underline = attributes[:underline].to_i
       codes << (underline == 1 ? "4" : "4:#{underline}") if underline.positive?
-      codes << color(cell.foreground, 30) << color(cell.background, 40) << color(attributes[:underline_color], 50)
+      codes << color(cell.foreground || @colors[:foreground], 30) << color(cell.background || @colors[:background], 40)
+      codes << color(attributes[:underline_color], 50)
       codes.compact.join(";")
     end
 
     def color(value, base)
+      value = @colors[value] || value if value.is_a?(Integer)
       case value
       when Array then "#{base + 8};2;#{value.join(";")}"
       when Integer

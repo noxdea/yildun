@@ -89,7 +89,7 @@ The search starts at the newest match in view or above it. Programs keep running
 
 ## Read output
 
-The console draws the current screen with its colors, text styles, and cursor, and passes hyperlinks and the bell on to the outer terminal.
+The console draws the current screen with its colors, text styles, and cursor, and passes hyperlinks and the bell on to the outer terminal. Colors that a program changes with OSC 4, 10, 11, and 12 apply to its own tab.
 
 When a program asks for application cursor keys, mouse reporting, focus events, bracketed paste, a cursor style, or unambiguous keys (the Kitty keyboard protocol), the console requests the same from the outer terminal. What works depends on what that terminal supports.
 

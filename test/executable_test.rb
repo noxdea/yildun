@@ -184,6 +184,22 @@ class ExecutableTest < Minitest::Test
     outer&.close
   end
 
+  def test_console_draws_the_colors_that_programs_change
+    program = "printf '\\033]4;1;#010203\\a\\033]11;#102030\\a\\033]12;#405060\\a\\033[31mred\\033[32mgreen'; read line; " \
+      "printf '\\033]104\\a\\033]111\\a\\033]112\\a'; sleep 30"
+    outer = console(program) { |screen| screen.lines[0] == "redgreen" }
+    red, green, blank = [0, 3, 30].map { |column| outer.grid.cells[0][column] }
+    assert_equal [[1, 2, 3], [16, 32, 48]], [red.foreground, red.background]
+    assert_equal [2, [16, 32, 48], [16, 32, 48]], [green.foreground, green.background, blank.background]
+    assert_equal [[16, 32, 48], [64, 80, 96]], [outer.grid.cells[4][39].background, outer.vt.color(:cursor)]
+
+    outer.write("\r")
+    wait_for(outer) { |screen| screen.cells[4][39].background.nil? }
+    assert_equal [1, nil, nil], [outer.grid.cells[0][0].foreground, outer.grid.cells[0][0].background, outer.vt.color(:cursor)]
+  ensure
+    outer&.close
+  end
+
   def test_console_prefix_can_be_changed_or_turned_off
     settings('{"console": {"prefix": "ctrl+a"}}')
     outer = console("cat") { |screen| screen.alternate? }
