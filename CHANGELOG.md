@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 - 2026-12-28
 
 - Add tabs, scrollback browsing, and scrollback search to the console. They start with Ctrl+], which the `console.prefix` setting changes or turns off. Press it twice to send it to the program.
 - Select and copy lines of the scrollback with `v` and `y`, and pass on what programs copy with OSC 52.
