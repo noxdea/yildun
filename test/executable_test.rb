@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "io/console"
 require "open3"
+require "pty" unless Gem.win_platform?
 require "rbconfig"
 require "tmpdir"
 
@@ -14,6 +16,7 @@ class ExecutableTest < Minitest::Test
   end
 
   def teardown
+    [@reader, @writer].compact.each(&:close)
     FileUtils.remove_entry(@config) if @config
   end
 
@@ -213,6 +216,160 @@ class ExecutableTest < Minitest::Test
     outer&.close
   end
 
+  def test_console_starts_in_a_terminal_that_reports_no_size
+    plain_console("stty size; sleep 30", size: nil) { |screen| screen.lines[0] == "24 80" }
+  end
+
+  def test_console_shows_what_a_terminal_would_show
+    text = "\e[1mb\e[0;2md\e[0;3mi\e[0;5mk\e[0;7mv\e[0;8mh\e[0;9ms\e[0m \e[4mu\e[4:2mu\e[4:3mu\e[4:4mu\e[4:5mu\e[58;5;9mu\e[58;2;1;2;3mu\e[0m\r\n" \
+      "#{[0, 7, 8, 15, 16, 255].map { |color| "\e[38;5;#{color}mf\e[0;48;5;#{color}mb\e[0m" }.join}\e[38;2;9;8;7mr\e[48;2;1;2;3mg\e[0m b\r\n" \
+      "\e]8;;http://a.test\e\\a\e]8;;http://b.test\e\\b\e]8;;\e\\c 日本\e[41m語\e[0m\r\n" \
+      "\e[44m#{"x" * 40}\e[0;1mbold and\e[22m plain"
+    File.binwrite(path = File.join(@config, "text"), text)
+    expected = Tarazed::Grid.new(columns: 40, rows: 5)
+    Tarazed::VT.new(expected).feed(text)
+    outer = console("cat '#{path}'; sleep 30") { |screen| screen.lines[4].end_with?("plain") }
+    expected.cells.zip(outer.grid.cells).each_with_index { |(cells, shown), row| assert_equal cells.map(&:to_h), shown.map(&:to_h), "row #{row}" }
+
+  ensure
+    outer&.close
+  end
+
+  def test_console_does_not_pass_on_addresses_with_other_characters_than_printable_ones
+    outer = console("printf '\\033]8;;http://a.test/a b\\033\\\\link\\033]8;;\\033\\\\'; sleep 30") { |screen| screen.lines[0] == "link" }
+    assert_nil outer.grid[0, 0].hyperlink
+  ensure
+    outer&.close
+  end
+
+  def test_console_takes_back_the_cursor_and_the_keyboard_when_it_ends
+    outer = console("printf '\\033[3 q\\033[>1u\\033]12;#405060\\a>'; read line") { |screen| screen.lines[0] == ">" && screen.cursor_shape == :underline }
+    assert_equal [true, true, [64, 80, 96]], [outer.vt.modes[2031], outer.vt.disambiguate_keys?, outer.vt.color(:cursor)]
+    outer.write("\r")
+    wait_for(outer) { |screen| !screen.alternate? }
+    assert_equal [nil, nil, false], [outer.grid.cursor_shape, outer.vt.color(:cursor), outer.vt.modes[2031] || false]
+    outer.vt.feed("\e[?1049h")
+    refute outer.vt.disambiguate_keys?
+  ensure
+    outer&.close
+  end
+
+  def test_console_works_with_a_terminal_that_answers_late_or_not_at_all
+    program = "read line; echo got $line; stty raw -echo; head -c 1 | cat -v; head -c 3 | cat -v; head -c 1 | cat -v; " \
+      "printf '\\033]11;?\\a\\033]4;1;?\\a'; cat -v"
+    vt = plain_console(program, typed: "early\r") { |screen| screen.lines.include?("got early") }
+    {"\e" => "^[", "\e[A" => "^[^[[A"}.each do |key, shown|
+      @writer.write(key)
+      wait_for_plain(vt) { |screen| screen.lines[2] == shown }
+    end
+    # An answer can come in pieces, and with one to four digits for each part.
+    assert_equal "", written(vt, "\e]11;rgb:f/80", 0.3)
+    @writer.write("/0000\a\e]4;1;rgba:12/34/56/78\e\\\e[?1;2cy")
+    wait_for_plain(vt) { |screen| screen.text.delete("\n").end_with?("^[^[[Ay^[]11;rgb:ffff/8080/0000^[\\^[]4;1;rgb:1212/3434/5656^[\\") }
+  end
+
+  def test_console_writes_only_what_changed
+    vt = plain_console("stty raw -echo; printf 'one\\r\\ntwo\\033[?1000h'; head -c 1; printf '\\033[0m'; head -c 1; " \
+      "printf '!\\033[?1000l\\033[?1002h'; head -c 1; printf '\\033[1;1H'; sleep 30") { |screen| screen.lines[1] == "two" }
+    written(vt, "", 0.5)
+    assert_equal "", written(vt, "\0", 0.4)
+    changed = written(vt, "\0")
+    assert_includes changed, "\e[?1000l\e[?1002h"
+    assert_equal ["\e[2;1H", "\e[2;5H"], changed.scan(/\e\[\d+;\d+H/)
+    assert_equal ["\e[1;1H"], written(vt, "\0").scan(/\e\[\d+;\d+H/)
+  end
+
+  def test_console_fits_the_titles_of_the_tabs_into_the_row
+    settings('{"profiles": {"default": {"command": ["cat"]}}}')
+    outer = console("printf '\\033]2;0123456789012345678\\346\\227\\245\\346\\234\\254\\a'; sleep 30") { |screen| screen.alternate? }
+    outer.write("\x1dc\x1dc")
+    wait_for(outer) { |screen| screen.lines[4] == " 1 0123456789012345678日 2 default  3 de" }
+    assert_equal [{}, {}, {inverse: true}, {inverse: true}], [0, 34, 35, 39].map { |column| outer.grid[4, column].attributes }
+    outer.write("\x1dp")
+    wait_for(outer) { |screen| screen[4, 24].attributes[:inverse] && screen[4, 35].attributes.empty? }
+    outer.write("\x1dx\x1dx")
+    wait_for(outer) { |screen| screen.lines[4].empty? }
+  ensure
+    outer&.close
+  end
+
+  def test_console_shows_why_a_tab_did_not_open_until_the_next_key
+    settings('{"profiles": {"default": {"command": ["/missing/program"]}}}')
+    outer = console("cat") { |screen| screen.alternate? }
+    outer.write("\x1dc")
+    wait_for(outer) { |screen| screen.lines[4].start_with?(" No such file or directory") }
+    outer.write("a")
+    wait_for(outer) { |screen| screen.lines[4].empty? && screen.lines[0] == "a" }
+  ensure
+    outer&.close
+  end
+
+  def test_console_edits_the_search_and_reports_what_it_copies
+    outer = console("printf 'one\\n\\ntwo\\n'; cat", copied = []) { |screen| screen.lines[2] == "two" }
+    status = lambda do |keys, text|
+      outer.write(keys)
+      wait_for(outer) { |screen| screen.lines[4].start_with?(text) }
+    end
+    status.call("\x1d/a b~\x7f日\x01\e[A !", " Search: a b日 !")
+    status.call("\x7f\x7f\x7f\x7fc", " Search: a c")
+    status.call("\x15x\b", " Search:  ".rstrip)
+    status.call("\e", " line 2/5  / search")
+    status.call("/one\x03", " line 2/5  / search")
+    status.call("/one\r", ' line 1/5  "one" 1/1')
+    status.call("yv", ' line 1/5  "one" 1/1  y copy  Esc cancel')
+    status.call("\e", ' line 1/5  "one" 1/1  / search')
+    status.call("vy", " Copied 1 line")
+    status.call("\x1d[/two\rvky", " Copied 2 lines")
+    outer.write("\x1d[/two\rjv\x1b\x03typed\r")
+    wait_for(outer) { |screen| screen.lines.count("typed") == 2 && screen.lines[4].empty? }
+    assert_equal ["one", "\ntwo"], copied
+  ensure
+    outer&.close
+  end
+
+  def test_console_follows_the_size_of_its_terminal
+    outer = console("seq 1 50; cat") { |screen| screen.lines.include?("50") }
+    outer.write("\x1d[")
+    wait_for(outer) { |screen| screen.lines[4].start_with?(" line 48/51") }
+    outer.resize(columns: 30, rows: 3)
+    wait_for(outer) { |screen| screen.lines[2].start_with?(" line ") && screen.lines[1] == "49" }
+    outer.write("G")
+    wait_for(outer) { |screen| screen.lines[2].start_with?(" line 50/51") && screen.lines[0] == "50" }
+  ensure
+    outer&.close
+  end
+
+  def test_console_hides_the_cursor_below_its_own_row
+    program = "stty raw -echo; printf '\\033[?1002h\\033[4;3H'; read -r line; printf '\\033[5;3H'; sleep 30"
+    outer = console(program) { |screen| screen.cursor_y == 3 && screen.cursor_visible }
+    outer.write("\x1d")
+    wait_for(outer) { |screen| screen.lines[4].start_with?(" c new  n/p next/previous") }
+    assert_equal [true, [2, 3], false], [outer.grid.cursor_visible, [outer.grid.cursor_x, outer.grid.cursor_y], outer.vt.modes[1002]]
+    outer.write("?\n")
+    wait_for(outer) { |screen| screen.cursor_y == 4 && screen.cursor_visible && screen.lines[4].empty? && outer.vt.modes[1002] }
+    outer.write("\x1d")
+    wait_for(outer) { |screen| !screen.cursor_visible }
+  ensure
+    outer&.close
+  end
+
+  def test_console_keys_move_the_view
+    program = "printf '\\033]133;A\\a$ \\033]133;B\\aone\\n\\033]133;C\\ax1\\nx2\\n\\033]133;D;0\\a\\033]133;A\\a$ \\033]133;B\\atwo\\n\\033]133;C\\ax3\\n\\033]133;D;0\\a'; seq 6 50; printf end; cat"
+    outer = console(program, copied = []) { |screen| screen.lines[4] == "end" }
+    outer.write("\x1d[")
+    # 51 rows: the console shows four of them above its own.
+    top = lambda do |keys, line, more = ""|
+      outer.write(keys)
+      wait_for(outer) { |screen| screen.lines[4].start_with?(" line #{line}/51#{more}  ") }
+    end
+    [["", 48], ["k", 47], ["\e[A", 46], ["\eOA", 45], ["j", 46], ["\e[B", 47], ["\eOB", 48], ["b", 45], ["\x02", 42], ["\e[5~", 39],
+      ["f", 42], [" ", 45], ["\x06", 48], ["g", 1], ["\e[6~", 4], ["G", 48], ["\e[H", 1], ["\e[F", 48], ["\eOH", 1], ["\eOF", 48],
+      ["\e[1~", 1], ["\e[4~", 48], ["{", 4, "  $ two"], ["{", 1, "  $ one"], ["}", 4, "  $ two"], ["g", 1],
+      ["/x\r", 1, %q(  "x" 2/3)], ["n", 1, %q(  "x" 1/3)], ["N", 1, %q(  "x" 2/3)], ["N", 3, %q(  "x" 3/3)]].each { |arguments| top.call(*arguments) }
+  ensure
+    outer&.close
+  end
+
   private
 
   def settings(text)
@@ -234,6 +391,44 @@ class ExecutableTest < Minitest::Test
     wait_for(outer, &ready)
     outer
   end
+
+  # A terminal that answers no questions. Collects what the console writes to it.
+  def plain_console(program, size: [5, 40], typed: "", &ready)
+    @reader, @writer, @pid = PTY.spawn({"XDG_CONFIG_HOME" => @config, "RUBYOPT" => nil}, *command, "--command", program)
+    @reader.winsize = size if size
+    @writer.write(typed)
+    @written = +"".b
+    vt = Tarazed::VT.new(Tarazed::Grid.new(columns: (size || [24, 80])[1], rows: (size || [24, 80])[0]))
+    wait_for_plain(vt, &ready)
+    vt
+  end
+
+  def wait_for_plain(vt)
+    deadline = clock + 15
+    until yield(vt.grid)
+      flunk("console did not reach the expected state:\n#{vt.grid.text}\n#{@written.inspect}") if clock > deadline
+      receive(vt, 0.05)
+    end
+  end
+
+  def receive(vt, timeout)
+    return unless IO.select([@reader], nil, nil, timeout)
+
+    bytes = @reader.readpartial(4096)
+    @written << bytes
+    vt.feed(bytes)
+  end
+
+  # Returns what the console writes after the input, up to a moment of silence.
+  def written(vt, input, wait = 10)
+    start = @written.bytesize
+    @writer.write(input)
+    receive(vt, wait)
+    nil while receive(vt, 0.2)
+    @written.byteslice(start..)
+  end
+
+  def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
   def wait_for(outer)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 15

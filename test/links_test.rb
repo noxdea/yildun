@@ -22,4 +22,16 @@ class LinksTest < Minitest::Test
       [0, 2, 12, 14, 39].each { |column| assert_nil Yildun::Links.at(grid, 0, column, cwd: directory), column }
     end
   end
+
+  def test_finds_the_link_and_the_file_under_a_column_when_a_row_has_several
+    Dir.mktmpdir do |directory|
+      %w[a.rb b.rb].each { |name| File.write(File.join(directory, name), "") }
+      grid = Tarazed::Grid.new(columns: 60, rows: 1)
+      Tarazed::VT.new(grid).feed("a.rb:1 a.rb:2 b.rb:2 http://a.test http://b.test")
+      found = (0..48).map { |column| Yildun::Links.at(grid, 0, column, cwd: directory) }
+      names = found.map { |link| link && (link[:url] || "#{File.basename(link[:path])}:#{link[:line]}") }
+      expected = ["a.rb:1", "a.rb:2", "b.rb:2", "http://a.test", "http://b.test"].flat_map { |name| [name] * name.length + [nil] }
+      assert_equal expected, names
+    end
+  end
 end
