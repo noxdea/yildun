@@ -452,7 +452,8 @@ module Yildun
 
     def resize
       size = @output.winsize
-      return if @size == size || !size.all?(&:positive?)
+      size = @size || [24, 80] unless size.all?(&:positive?) # serial lines and some containers have no size
+      return if @size == size
 
       @size = size
       @drawn = []

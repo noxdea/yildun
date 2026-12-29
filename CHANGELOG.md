@@ -4,6 +4,8 @@
 
 - Tell programs in the console the colors of the outer terminal, so that Neovim, bat, and others choose a light or dark scheme, and follow when it changes.
 - Draw the colors that programs change, such as the background that some Neovim schemes set, in the tab of the program.
+- Leave the next prompt out of `Terminal#command_output`, which also returned it for a command without output.
+- Start the console in terminals that report no size, such as serial lines, with 80 columns and 24 rows.
 
 ## 0.1.2 - 2026-12-28
 

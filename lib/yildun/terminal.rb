@@ -57,9 +57,11 @@ module Yildun
 
       # Commands record absolute history rows, while selections count from the oldest retained row.
       evicted = screen.scrollback.total - screen.scrollback.length
-      return "" if range.end < evicted
+      # The last row is the one of the next prompt.
+      first, last = [range.begin, evicted].max, range.end - 1
+      return "" if last < first
 
-      screen.selection([0, [range.begin - evicted, 0].max], [screen.columns, range.end - evicted], history: true)
+      screen.selection([0, first - evicted], [screen.columns, last - evicted], history: true)
     end
 
     alias copy_command_output command_output
