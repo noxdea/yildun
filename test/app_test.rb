@@ -18,7 +18,7 @@ class AppTest < Minitest::Test
   end
 
   def test_the_active_tab_stays_when_another_one_closes
-    {[2, 0] => [3, 1], [2, 1] => [3, 1], [1, 2] => [1, 1], [1, 1] => [2, 1], [2, 2] => [1, 1], [0, 0] => [1, 0]}.each do |(active, closed), (shown, index)|
+    {[1, 0] => [3, 0], [2, 0] => [3, 1], [2, 1] => [3, 1], [1, 2] => [1, 1], [1, 1] => [2, 1], [2, 2] => [1, 1], [0, 0] => [1, 0]}.each do |(active, closed), (shown, index)|
       app = app_with(3)
       app.select(active)
       tab = app.tabs[closed]
@@ -68,6 +68,14 @@ class AppTest < Minitest::Test
     output = StringIO.new
     terminal = Struct.new(:screen).new(Struct.new(:lines).new(["hello"]))
     Yildun::Console.new(terminal, input: StringIO.new, output: output).render
+    assert_equal "\e[H\e[2Khello\r\n", output.string
+  end
+
+  def test_console_only_prints_the_screen_when_its_input_is_not_a_terminal
+    output = StringIO.new
+    output.define_singleton_method(:tty?) { true }
+    terminal = Struct.new(:screen).new(Struct.new(:lines).new(["hello"]))
+    File.open(__FILE__) { |input| Yildun::Console.new(terminal, input: input, output: output).run }
     assert_equal "\e[H\e[2Khello\r\n", output.string
   end
 

@@ -146,10 +146,10 @@ class ScrollViewTest < Minitest::Test
   end
 
   def test_matches_that_left_the_history_no_longer_count
-    print_lines(%w[x9 x10 x11])
+    print_lines(%w[x9 x10 x11 x12])
     @view.search("x").older_match
-    print_lines(1..11)
-    assert_equal ["2/2", "1/2"], Array.new(2) { @view.newer_match.status[/\S+\z/] }
+    print_lines(1..10)
+    assert_equal ["3/3", "1/3"], Array.new(2) { @view.newer_match.status[/\S+\z/] }
     assert_equal "x10", text.find { |line| line.start_with?("x") }
     print_lines(1..30)
     assert_match(/not found\z/, @view.newer_match.status)

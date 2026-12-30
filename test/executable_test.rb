@@ -61,6 +61,7 @@ class ExecutableTest < Minitest::Test
     assert_equal [4, {bold: true}], [outer.grid[1, 0].background, outer.grid[1, 0].attributes]
     assert_equal [2, 2], [outer.grid.cursor_x, outer.grid.cursor_y]
     assert_equal [true, true], outer.vt.modes.values_at(1, 2004)
+    refute outer.vt.disambiguate_keys?
   ensure
     outer&.close
   end
@@ -94,6 +95,8 @@ class ExecutableTest < Minitest::Test
     wait_for(outer) { |screen| screen.lines.include?("5 40") }
     outer.write("\x1dx")
     wait_for(outer) { |screen| !screen.alternate? }
+    nil while outer.read(timeout: 1)
+    assert_equal "", outer.grid.text.strip
   ensure
     outer&.close
   end
@@ -118,6 +121,7 @@ class ExecutableTest < Minitest::Test
 
   def test_console_copies_rows_and_passes_on_what_programs_copy
     copied = []
+    settings('{"profiles": {"default": {"command": ["sh", "-c", "printf \'\\\\033]52;c;bmV3\\\\a\'; cat"]}}}')
     outer = console("seq 1 50; printf '\\033]52;c;aGk=\\a'; cat", copied) { |screen| screen.lines.include?("50") }
     wait_for(outer) { copied.any? }
     outer.write("\x1d/33\rvjj")
@@ -125,6 +129,9 @@ class ExecutableTest < Minitest::Test
     outer.write("y")
     wait_for(outer) { |screen| screen.lines[4].include?("Copied 3 lines") }
     assert_equal ["hi", "33\n34\n35"], copied
+    outer.write("\x1dc")
+    wait_for(outer) { copied.length == 3 }
+    assert_equal "new", copied.last
   ensure
     outer&.close
   end
@@ -168,8 +175,9 @@ class ExecutableTest < Minitest::Test
   end
 
   def test_console_passes_on_the_cursor_style_keyboard_mode_and_bell
-    outer = console("printf '\\033[5 q\\033[>1u\\a>'; sleep 30") { |screen| screen.lines[0] == ">" }
+    outer = console("printf '\\033[5 q\\033[>1u\\a\\033[?25l>'; sleep 30") { |screen| screen.lines[0] == ">" }
     assert_equal [:bar, true, true, 1], [outer.grid.cursor_shape, outer.grid.cursor_blink, outer.vt.disambiguate_keys?, outer.vt.bell_count]
+    refute outer.grid.cursor_visible
   ensure
     outer&.close
   end
@@ -221,16 +229,16 @@ class ExecutableTest < Minitest::Test
   end
 
   def test_console_shows_what_a_terminal_would_show
+    # The last row has no link, although the one above it ends with one.
     text = "\e[1mb\e[0;2md\e[0;3mi\e[0;5mk\e[0;7mv\e[0;8mh\e[0;9ms\e[0m \e[4mu\e[4:2mu\e[4:3mu\e[4:4mu\e[4:5mu\e[58;5;9mu\e[58;2;1;2;3mu\e[0m\r\n" \
       "#{[0, 7, 8, 15, 16, 255].map { |color| "\e[38;5;#{color}mf\e[0;48;5;#{color}mb\e[0m" }.join}\e[38;2;9;8;7mr\e[48;2;1;2;3mg\e[0m b\r\n" \
       "\e]8;;http://a.test\e\\a\e]8;;http://b.test\e\\b\e]8;;\e\\c 日本\e[41m語\e[0m\r\n" \
-      "\e[44m#{"x" * 40}\e[0;1mbold and\e[22m plain"
+      "\e]8;;http://c.test\e\\\e[44m#{"x" * 40}\e]8;;\e\\\e[0;1mbold and\e[22m plain"
     File.binwrite(path = File.join(@config, "text"), text)
     expected = Tarazed::Grid.new(columns: 40, rows: 5)
     Tarazed::VT.new(expected).feed(text)
     outer = console("cat '#{path}'; sleep 30") { |screen| screen.lines[4].end_with?("plain") }
     expected.cells.zip(outer.grid.cells).each_with_index { |(cells, shown), row| assert_equal cells.map(&:to_h), shown.map(&:to_h), "row #{row}" }
-
   ensure
     outer&.close
   end
@@ -243,8 +251,8 @@ class ExecutableTest < Minitest::Test
   end
 
   def test_console_takes_back_the_cursor_and_the_keyboard_when_it_ends
-    outer = console("printf '\\033[3 q\\033[>1u\\033]12;#405060\\a>'; read line") { |screen| screen.lines[0] == ">" && screen.cursor_shape == :underline }
-    assert_equal [true, true, [64, 80, 96]], [outer.vt.modes[2031], outer.vt.disambiguate_keys?, outer.vt.color(:cursor)]
+    outer = console("printf '\\033[4 q\\033[>1u\\033]12;#405060\\a>'; read line") { |screen| screen.lines[0] == ">" && screen.cursor_shape == :underline }
+    assert_equal [false, true, true, [64, 80, 96]], [outer.grid.cursor_blink, outer.vt.modes[2031], outer.vt.disambiguate_keys?, outer.vt.color(:cursor)]
     outer.write("\r")
     wait_for(outer) { |screen| !screen.alternate? }
     assert_equal [nil, nil, false], [outer.grid.cursor_shape, outer.vt.color(:cursor), outer.vt.modes[2031] || false]
@@ -266,28 +274,108 @@ class ExecutableTest < Minitest::Test
     assert_equal "", written(vt, "\e]11;rgb:f/80", 0.3)
     @writer.write("/0000\a\e]4;1;rgba:12/34/56/78\e\\\e[?1;2cy")
     wait_for_plain(vt) { |screen| screen.text.delete("\n").end_with?("^[^[[Ay^[]11;rgb:ffff/8080/0000^[\\^[]4;1;rgb:1212/3434/5656^[\\") }
+
+    # The console asks again when the colors change, and an answer can stop after its first byte.
+    shown = vt.grid.text.delete("\n")
+    assert_includes written(vt, "\e[?997;1n"), "\e]11;?"
+    written(vt, "\e", 0.2)
+    @writer.write("]11;rgb:0/0/0\a\e[?1;2cz")
+    wait_for_plain(vt) { |screen| screen.text.delete("\n").end_with?("z") }
+    assert_equal "#{shown}z", vt.grid.text.delete("\n")
+  end
+
+  def test_console_passes_on_an_escape_key_pressed_while_it_starts
+    plain_console("stty raw -echo; cat -v", typed: "\e") { |screen| screen.text.include?("^[") }
   end
 
   def test_console_writes_only_what_changed
     vt = plain_console("stty raw -echo; printf 'one\\r\\ntwo\\033[?1000h'; head -c 1; printf '\\033[0m'; head -c 1; " \
-      "printf '!\\033[?1000l\\033[?1002h'; head -c 1; printf '\\033[1;1H'; sleep 30") { |screen| screen.lines[1] == "two" }
+      "printf '!\\033[?1000l\\033[?1002h'; head -c 1; printf '\\033[1;1H'; head -c 1; printf '\\033[?1002l\\033[?1000h'; sleep 30") { |screen| screen.lines[1] == "two" }
     written(vt, "", 0.5)
     assert_equal "", written(vt, "\0", 0.4)
+    refute_match(/\e\[-?\d+ q/, @written)
     changed = written(vt, "\0")
     assert_includes changed, "\e[?1000l\e[?1002h"
     assert_equal ["\e[2;1H", "\e[2;5H"], changed.scan(/\e\[\d+;\d+H/)
     assert_equal ["\e[1;1H"], written(vt, "\0").scan(/\e\[\d+;\d+H/)
+    # Turning off a mode that comes later in the list still goes first.
+    assert_includes written(vt, "\0"), "\e[?1002l\e[?1000h"
+  end
+
+  def test_console_writes_codes_that_every_terminal_understands_and_keeps_the_last_column
+    settings('{"profiles": {"default": {"command": ["cat"]}}}')
+    vt = plain_console("printf '%022d\\033[4;92mab\\033[0m' 1; cat", size: [5, 22]) { |screen| screen.lines[1] == "ab" }
+    assert_includes @written, "0;4;92mab"
+    refute_includes @written, "1\e[0m\e[K"
+    # Clearing the rest of a full row would take its last character away.
+    assert_match(/2 default \e\[0m(?!\e\[K)/, written(vt, "\x1dc"))
+    assert_equal " 1 command  2 default", vt.grid.lines[4]
+  end
+
+  def test_console_works_in_a_single_row
+    settings('{"profiles": {"default": {"command": ["cat"]}}}')
+    vt = plain_console('read x; printf "$(stty size)"; cat', size: [1, 40], typed: "\r") { |screen| screen.lines[0] == "1 40" }
+    @writer.write("\x1dc")
+    wait_for_plain(vt) { |screen| screen.lines[0] == " 1 command  2 default" }
+    @writer.write("\x1d[")
+    wait_for_plain(vt) { |screen| screen.lines[0].start_with?(" line 1/1  ") }
+    @writer.write("q\x1dx")
+    wait_for_plain(vt) { |screen| screen.lines[0] == "1 40" }
+  end
+
+  def test_console_shows_a_terminal_without_tabs_until_its_program_ends
+    master, slave = PTY.open
+    slave.winsize = [2, 10]
+    terminal = Yildun::Terminal.new(command: ["sh", "-c", "printf hi; sleep 0.5"], columns: 10, rows: 2)
+    console = Thread.new { Yildun::Console.new(terminal, input: slave, output: slave).run }
+    vt = Tarazed::VT.new(Tarazed::Grid.new(columns: 10, rows: 2))
+    deadline = clock + 15
+    until console.join(0.01)
+      vt.feed(master.readpartial(4096)) if IO.select([master], nil, nil, 0.05)
+      shown ||= vt.grid.lines[0] == "hi"
+      break if clock > deadline
+    end
+    assert_equal [true, false], [shown, console.alive?]
+  ensure
+    console&.kill&.join
+    terminal&.close
+    [master, slave].compact.each(&:close)
+  end
+
+  def test_console_closes_the_view_of_a_tab_whose_program_ends
+    settings('{"profiles": {"default": {"command": ["sh", "-c", "sleep 1"]}}}')
+    outer = console("printf first; cat") { |screen| screen.lines[0] == "first" }
+    outer.write("\x1dc\x1d[")
+    wait_for(outer) { |screen| screen.lines[4].start_with?(" line ") }
+    wait_for(outer) { |screen| screen.lines[0] == "first" && screen.lines[4].empty? }
+    outer.write("typed\r")
+    wait_for(outer) { |screen| screen.lines[1] == "typed" }
+  ensure
+    outer&.close
+  end
+
+  def test_an_app_opens_tabs_in_the_directory_of_the_current_one
+    profile = Struct.new(:name, :command, :env, :cwd).new("cat", ["cat"], {}, File.realpath(@config))
+    app = Yildun::App.new(profile: profile)
+    tab = app.open_tab
+    assert_equal [[app.tabs[1], app.tabs[1]], 2], [[tab, app.active_tab], app.tabs.length]
+    app.select(0)
+    assert_equal File.realpath(@config), app.open_tab_here.terminal.cwd
+  ensure
+    app&.tabs&.each(&:close)
   end
 
   def test_console_fits_the_titles_of_the_tabs_into_the_row
     settings('{"profiles": {"default": {"command": ["cat"]}}}')
-    outer = console("printf '\\033]2;0123456789012345678\\346\\227\\245\\346\\234\\254\\a'; sleep 30") { |screen| screen.alternate? }
+    outer = console("printf '\\033]2;01234567890123456789\\346\\227\\245\\346\\234\\254\\a'; sleep 30") { |screen| screen.alternate? }
     outer.write("\x1dc\x1dc")
-    wait_for(outer) { |screen| screen.lines[4] == " 1 0123456789012345678日 2 default  3 de" }
-    assert_equal [{}, {}, {inverse: true}, {inverse: true}], [0, 34, 35, 39].map { |column| outer.grid[4, column].attributes }
+    wait_for(outer) { |screen| screen.lines[4] == " 1 01234567890123456789 2 default  3 def" }
+    assert_equal [{}, {}, {inverse: true}, {inverse: true}], [0, 33, 34, 39].map { |column| outer.grid[4, column].attributes }
     outer.write("\x1dp")
-    wait_for(outer) { |screen| screen[4, 24].attributes[:inverse] && screen[4, 35].attributes.empty? }
-    outer.write("\x1dx\x1dx")
+    wait_for(outer) { |screen| screen[4, 23].attributes[:inverse] && screen[4, 34].attributes.empty? }
+    outer.write("\x1dx")
+    wait_for(outer) { |screen| screen.lines[4] == " 1 01234567890123456789 2 default" }
+    outer.write("\x1dx")
     wait_for(outer) { |screen| screen.lines[4].empty? }
   ensure
     outer&.close
@@ -310,7 +398,7 @@ class ExecutableTest < Minitest::Test
       outer.write(keys)
       wait_for(outer) { |screen| screen.lines[4].start_with?(text) }
     end
-    status.call("\x1d/a b~\x7f日\x01\e[A !", " Search: a b日 !")
+    status.call("\x1d/a b~\x7f日\x01\x1f\e[A !", " Search: a b日 !")
     status.call("\x7f\x7f\x7f\x7fc", " Search: a c")
     status.call("\x15x\b", " Search:  ".rstrip)
     status.call("\e", " line 2/5  / search")
@@ -320,6 +408,7 @@ class ExecutableTest < Minitest::Test
     status.call("\e", ' line 1/5  "one" 1/1  / search')
     status.call("vy", " Copied 1 line")
     status.call("\x1d[/two\rvky", " Copied 2 lines")
+    status.call("\x1d[gvy", " Copied 0 lines")
     outer.write("\x1d[/two\rjv\x1b\x03typed\r")
     wait_for(outer) { |screen| screen.lines.count("typed") == 2 && screen.lines[4].empty? }
     assert_equal ["one", "\ntwo"], copied

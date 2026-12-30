@@ -62,11 +62,14 @@ class SettingsTest < Minitest::Test
       "/* a * b / c */{/**/\"a\"/* \n */: 1/*/ x */}" => {"a" => 1},
       "// first\n{\"a\": 1} // last" => {"a" => 1},
       '{"a": "x, }", "b": [1, 2 , ], "c": "/* no */ // comment",}' => {"a" => "x, }", "b" => [1, 2], "c" => "/* no */ // comment"},
-      '{"a": "say \"hi, ]\" // \\\\", /* "b": 2, */ "c": 3}' => {"a" => 'say "hi, ]" // \\', "c" => 3},
+      '{"a": "say \"// hi, ]\" // \\\\", /* "b": 2, */ "c": 3}' => {"a" => 'say "// hi, ]" // \\', "c" => 3},
+      "[\"\", 1, /*b*/ ]" => ["", 1],
+      "[\"\\n\", 1, // no \"\n]" => ["\n", 1],
+      "[1, //\n]" => [1],
       "[1,\n\t]" => [1]
     }.each { |text, value| assert_equal value, Yildun::Settings.parse_jsonc(text), text }
 
-    ["{\"a\": 1 / 2}", "{\"a\": /1}", "{\"a\" * / 1}", "[1,,]"].each do |text|
+    ["{\"a\": 1 / 2}", "{\"a\": /1}", "{\"a\" * / 1}", "[1,,]", "[1] / 2"].each do |text|
       assert_raises(JSON::ParserError, text) { Yildun::Settings.parse_jsonc(text) }
     end
     messages = ["/*\n\n*/ {\n bad}", "// one\n// two\n {\n bad}", "\n\n {\n bad}"].map do |text|

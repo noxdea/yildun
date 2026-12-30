@@ -170,6 +170,7 @@ module Yildun
       return @closed = true.tap { tab.close } if tabs.length == 1
 
       @app.close(tab)
+      @changed = true
       layout
     end
 
@@ -239,7 +240,8 @@ module Yildun
       @message = error.message
     end
 
-    def open_view = @view = ScrollView.new(terminal.screen, height: @size[0] - 1, commands: terminal.method(:commands))
+    def open_view = @view = ScrollView.new(terminal.screen, height: view_height, commands: terminal.method(:commands))
+    def view_height = [@size[0] - 1, 1].max
     def leave_view = @view = @typed = nil
 
     def control_view(bytes)
@@ -468,7 +470,7 @@ module Yildun
       @laid_out_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       rows = [@size[0] - (tabs.length > 1 ? 1 : 0), 1].max
       (@app ? tabs.map(&:terminal) : [@single]).each { |item| item.resize(columns: @size[1], rows: rows) }
-      @view.height = [@size[0] - 1, 1].max if @view
+      @view.height = view_height if @view
     end
   end
 end

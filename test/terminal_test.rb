@@ -88,6 +88,14 @@ class TerminalTest < Minitest::Test
     assert_match(/\Ainvalid search pattern: /, error.message)
   end
 
+  def test_search_includes_the_scrollback
+    grid = Tarazed::Grid.new(columns: 8, rows: 2)
+    vt = Tarazed::VT.new(grid)
+    vt.feed("one\r\ntwo\r\nthree\r\ntwo")
+    terminal = Yildun::Terminal.new(command: ["sh"], session: FakeSession.new(grid, vt))
+    assert_equal [1, 3], terminal.search("two").map { |match| match[:index] }
+  end
+
   def test_command_output_is_empty_without_output
     grid = Tarazed::Grid.new(columns: 8, rows: 2)
     terminal = Yildun::Terminal.new(command: ["sh"], session: FakeSession.new(grid, Tarazed::VT.new(grid)))

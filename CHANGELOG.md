@@ -6,6 +6,8 @@
 - Draw the colors that programs change, such as the background that some Neovim schemes set, in the tab of the program.
 - Leave the next prompt out of `Terminal#command_output`, which also returned it for a command without output.
 - Start the console in terminals that report no size, such as serial lines, with 80 columns and 24 rows.
+- Show the next tab as soon as a program ends without a word. The console kept the screen of the closed tab until the next key or output.
+- Count the lines of the history from the last one in a terminal with a single row.
 
 ## 0.1.2 - 2026-12-28
 
